@@ -140,3 +140,7 @@ To test or benchmark the optional Ultraviolet backend sub-module:
 ```bash
 cd backend/uv && go test -race -bench=. -benchmem ./...
 ```
+
+## License
+
+Pulse is licensed under the [MIT + NO CLAUDE License (MITNC-1.0)](https://github.com/the-shop/mitnc). See [LICENSE](LICENSE) for the full license text.
