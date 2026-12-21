@@ -373,17 +373,24 @@ func (d *InputDecoder) decodeCSI(flush bool) (Event, int, bool) {
 		}
 	}
 
-	// Parse numeric CSI parameters (ignoring private prefixes).
-	nums, ok := parseCSIParams(params)
+	// Parse numeric CSI parameters with optional colon subparameters
+	// (e.g., Kitty keyboard protocol "97:65;2:1").
+	cparams, ok := parseCSIParamsWithSubs(params)
 	if !ok {
+		return nil, consumed, false
+	}
+
+	// Kitty report-event-types: ignore key release events (:3) across CSI sequences
+	// so terminals with Kitty keyboard protocol never double-trigger actions.
+	if len(cparams) >= 2 && cparams[1].nsub >= 1 && cparams[1].subs[0] == 3 {
 		return nil, consumed, false
 	}
 
 	// Shift-Tab (CSI Z or CSI 1;mod Z).
 	if final == 'Z' {
 		var mod Mod
-		if len(nums) >= 2 {
-			mod = decodeXtermMod(nums[1])
+		if len(cparams) >= 2 {
+			mod = decodeXtermMod(cparams[1].val)
 		}
 		// KeyBackTab inherently represents Shift+Tab; avoid duplicating ModShift
 		// unless additional modifiers are present.
@@ -391,43 +398,53 @@ func (d *InputDecoder) decodeCSI(flush bool) (Event, int, bool) {
 		return KeyEvent{Key: KeyBackTab, Mod: mod}, consumed, false
 	}
 
-	// Tilde keys: CSI code ~ or CSI code;mod ~
+	// Tilde keys: CSI code ~ or CSI code;mod[:event_type] ~
 	if final == '~' {
-		if len(nums) == 0 {
+		if len(cparams) == 0 {
 			return nil, consumed, false
 		}
 		// xterm modifyOtherKeys: CSI 27;mod;codepoint ~
-		if nums[0] == 27 && len(nums) >= 3 {
-			mod := decodeXtermMod(nums[1])
-			return keyFromCodepoint(nums[2], mod), consumed, false
+		if cparams[0].val == 27 && len(cparams) >= 3 {
+			mod := decodeXtermMod(cparams[1].val)
+			if ev, ok := kittyKeyFromCodepoint(cparams[2].val, 0, mod); ok {
+				return ev, consumed, false
+			}
+			return nil, consumed, false
 		}
 		var mod Mod
-		if len(nums) >= 2 {
-			mod = decodeXtermMod(nums[1])
+		if len(cparams) >= 2 {
+			mod = decodeXtermMod(cparams[1].val)
 		}
-		if k, ok := tildeKey(nums[0]); ok {
+		if k, ok := tildeKey(cparams[0].val); ok {
 			return KeyEvent{Key: k, Mod: mod}, consumed, false
 		}
 		return nil, consumed, false
 	}
 
-	// CSI u (Kitty / fixterms): CSI codepoint ; mod u
+	// CSI u (Kitty / fixterms): CSI codepoint[:shifted][:base] ; modifiers[:event_type] u
 	if final == 'u' {
-		if len(nums) == 0 {
+		if len(cparams) == 0 {
 			return nil, consumed, false
 		}
-		var mod Mod
-		if len(nums) >= 2 {
-			mod = decodeXtermMod(nums[1])
+		var shifted int
+		if cparams[0].nsub >= 1 {
+			shifted = cparams[0].subs[0]
 		}
-		return keyFromCodepoint(nums[0], mod), consumed, false
+		var mod Mod
+		if len(cparams) >= 2 {
+			mod = decodeXtermMod(cparams[1].val)
+		}
+		if ev, ok := kittyKeyFromCodepoint(cparams[0].val, shifted, mod); ok {
+			return ev, consumed, false
+		}
+		return nil, consumed, false
 	}
 
-	// Standard letter finals: CSI A or CSI 1;mod A
+	// Standard letter finals: CSI A or CSI 1;mod[:event_type] A (including F1-F4 P/Q/R/S)
 	if k, ok := csiFinalKey(final); ok {
 		var mod Mod
-		if len(nums) >= 2 {
-			mod = decodeXtermMod(nums[1])
+		if len(cparams) >= 2 {
+			mod = decodeXtermMod(cparams[1].val)
 		}
 		return KeyEvent{Key: k, Mod: mod}, consumed, false
 	}
@@ -505,25 +522,141 @@ func tildeKey(code int) (Key, bool) {
 	}
 }
 
-func keyFromCodepoint(cp int, mod Mod) KeyEvent {
+func kittyKeyFromCodepoint(cp, shifted int, mod Mod) (KeyEvent, bool) {
 	switch cp {
-	case 9:
+	case 9, 57346:
 		if mod.Has(ModShift) {
-			return KeyEvent{Key: KeyBackTab, Mod: mod &^ ModShift}
+			return KeyEvent{Key: KeyBackTab, Mod: mod &^ ModShift}, true
 		}
-		return KeyEvent{Key: KeyTab, Mod: mod}
-	case 13:
-		return KeyEvent{Key: KeyEnter, Mod: mod}
-	case 27:
-		return KeyEvent{Key: KeyEscape, Mod: mod}
-	case 8, 127:
-		return KeyEvent{Key: KeyBackspace, Mod: mod}
-	default:
-		if cp > 0 && cp <= utf8.MaxRune && utf8.ValidRune(rune(cp)) {
-			return KeyEvent{Key: KeyRune, Rune: rune(cp), Mod: mod}
-		}
-		return KeyEvent{Key: KeyUnknown, Mod: mod}
+		return KeyEvent{Key: KeyTab, Mod: mod}, true
+	case 13, 57345, 57414:
+		return KeyEvent{Key: KeyEnter, Mod: mod}, true
+	case 27, 57344:
+		return KeyEvent{Key: KeyEscape, Mod: mod}, true
+	case 8, 127, 57347:
+		return KeyEvent{Key: KeyBackspace, Mod: mod}, true
+	case 57348, 57425:
+		return KeyEvent{Key: KeyInsert, Mod: mod}, true
+	case 57349, 57426:
+		return KeyEvent{Key: KeyDelete, Mod: mod}, true
+	case 57350, 57417:
+		return KeyEvent{Key: KeyLeft, Mod: mod}, true
+	case 57351, 57418:
+		return KeyEvent{Key: KeyRight, Mod: mod}, true
+	case 57352, 57419:
+		return KeyEvent{Key: KeyUp, Mod: mod}, true
+	case 57353, 57420:
+		return KeyEvent{Key: KeyDown, Mod: mod}, true
+	case 57354, 57421:
+		return KeyEvent{Key: KeyPgUp, Mod: mod}, true
+	case 57355, 57422:
+		return KeyEvent{Key: KeyPgDn, Mod: mod}, true
+	case 57356, 57423:
+		return KeyEvent{Key: KeyHome, Mod: mod}, true
+	case 57357, 57424:
+		return KeyEvent{Key: KeyEnd, Mod: mod}, true
+	case 57409:
+		return KeyEvent{Key: KeyRune, Rune: '.', Mod: mod}, true
+	case 57410:
+		return KeyEvent{Key: KeyRune, Rune: '/', Mod: mod}, true
+	case 57411:
+		return KeyEvent{Key: KeyRune, Rune: '*', Mod: mod}, true
+	case 57412:
+		return KeyEvent{Key: KeyRune, Rune: '-', Mod: mod}, true
+	case 57413:
+		return KeyEvent{Key: KeyRune, Rune: '+', Mod: mod}, true
+	case 57415:
+		return KeyEvent{Key: KeyRune, Rune: '=', Mod: mod}, true
 	}
+
+	// Kitty functional F1..F12 (57364..57375).
+	if cp >= 57364 && cp <= 57375 {
+		return KeyEvent{Key: KeyF1 + Key(cp-57364), Mod: mod}, true
+	}
+	// Kitty keypad digits KP_0..KP_9 (57399..57408).
+	if cp >= 57399 && cp <= 57408 {
+		return KeyEvent{Key: KeyRune, Rune: rune('0' + (cp - 57399)), Mod: mod}, true
+	}
+	// Ignore unmapped Kitty PUA functional/modifier-only keys (57344..57454).
+	if cp >= 57344 && cp <= 57454 {
+		return KeyEvent{}, false
+	}
+
+	// Use Kitty shifted codepoint when Shift is active.
+	if mod.Has(ModShift) && shifted > 0 && shifted <= utf8.MaxRune && utf8.ValidRune(rune(shifted)) {
+		outMod := mod
+		if !mod.Has(ModCtrl) && !mod.Has(ModAlt) {
+			outMod &^= ModShift
+		}
+		return KeyEvent{Key: KeyRune, Rune: rune(shifted), Mod: outMod}, true
+	}
+
+	if cp > 0 && cp <= utf8.MaxRune && utf8.ValidRune(rune(cp)) {
+		return KeyEvent{Key: KeyRune, Rune: rune(cp), Mod: mod}, true
+	}
+	return KeyEvent{}, false
+}
+
+type csiParam struct {
+	val  int
+	subs [3]int
+	nsub int
+}
+
+func parseCSIParamsWithSubs(p []byte) ([]csiParam, bool) {
+	if len(p) == 0 {
+		return nil, true
+	}
+	var out [4]csiParam
+	count := 0
+	var cur csiParam
+	subIdx := -1 // -1 means parsing main val; >= 0 means parsing subs[subIdx]
+	val := 0
+	hasAny := false
+
+	commitVal := func() {
+		if subIdx < 0 {
+			cur.val = val
+		} else if subIdx < len(cur.subs) {
+			cur.subs[subIdx] = val
+			cur.nsub = subIdx + 1
+		}
+		val = 0
+	}
+
+	for i := 0; i < len(p); i++ {
+		c := p[i]
+		switch {
+		case c >= '0' && c <= '9':
+			if val < 1<<20 {
+				val = val*10 + int(c-'0')
+			}
+			hasAny = true
+		case c == ':':
+			commitVal()
+			subIdx++
+			hasAny = true
+		case c == ';':
+			commitVal()
+			if count < len(out) {
+				out[count] = cur
+				count++
+			}
+			cur = csiParam{}
+			subIdx = -1
+			hasAny = true
+		default:
+			return nil, false
+		}
+	}
+	if hasAny {
+		commitVal()
+		if count < len(out) {
+			out[count] = cur
+			count++
+		}
+	}
+	return out[:count], true
 }
 
 func decodeXtermMod(m int) Mod {

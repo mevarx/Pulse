@@ -1,5 +1,7 @@
 # Pulse
 
+[![CI](https://github.com/mevarx/Pulse/actions/workflows/ci.yml/badge.svg)](https://github.com/mevarx/Pulse/actions/workflows/ci.yml)
+
 **Pulse** is a clean-room Go TUI framework inspired by Bubble Tea v2 and distilled from production AI agent harnesses (**Perrin** and **Skinner**).
 
 It ships with a zero-allocation 2D cell buffer and minimal ANSI diff renderer, a clean-room Unix/Windows terminal backend with only `golang.org/x/sys` and `golang.org/x/term` in the root `go.mod`, deterministic overlay/focus/grace primitives, a zero-idle-tick 20 fps animation clock, value-equality render caching, non-global resolved themes, starter widgets, and a headless virtual-terminal test harness.
@@ -8,10 +10,15 @@ It ships with a zero-allocation 2D cell buffer and minimal ANSI diff renderer, a
 
 ## Showcase
 
-All screenshots below are rendered directly from live `120×32` `gfx.Buffer` captures of [`examples/demo`](examples/demo) via `testkit.Harness`:
+All visuals below are rendered directly from live `120×32` `gfx.Buffer` captures of [`examples/demo`](examples/demo) via `testkit.Harness`:
+
+### Interactive Walkthrough — Liquid Glass Materials, Themes & Live Streaming
+*Cycling `Halo` (`MaterialGlass` → `MaterialBlurred` → `MaterialClear` → `MaterialSolid`), `Sumi Ink` `PriorityPreempt` `ApprovalModal`, `Dawn` light-theme glass, 20 fps shimmer streaming, and `HitMap` click-to-focus multiline `TextArea`.*
+
+![Pulse interactive demo showcase](assets/demo-showcase.gif)
 
 ### Winmarchy Halo — `MaterialGlass` Command Palette
-*Frosted Liquid Glass surface (`ApplyGlassRect`), Tahoe TL/BR corner-light border (`DrawGlassBorder`), 2-col/1-row multiplicative drop shadow (`ApplyShadow`), and live `FilterList` over a cached transcript and two-band `DiffView`.*
+*Frosted Liquid Glass surface (`ApplyGlassRect`), Tahoe TL/BR corner-light border (`DrawGlassBorder`), 2-col/1-row multiplicative drop shadow (`ApplyShadow`), and live `FilterList` over a cached transcript, `Markdown` code card, `DiffView`, `Tree` sidebar, and `TextArea` composer.*
 
 ![Pulse demo — Winmarchy Halo theme with MaterialGlass Command Palette](assets/demo-halo-glass.png)
 
@@ -20,8 +27,8 @@ All screenshots below are rendered directly from live `120×32` `gfx.Buffer` cap
 
 ![Pulse demo — Sumi Ink theme with PriorityPreempt ApprovalModal and InputGrace](assets/demo-sumi-approval.png)
 
-### Midnight — 20 fps Streaming Shimmer, Collapsible Group & Two-Band `DiffView`
-*Collapsed exploration group preserving expanded child cache slots (`cache.BlockCache`), two-band red/green unified diff tinting, and CIELAB gradient scramble + cosine shimmer animation (`LiveClock: false` when idle).*
+### Midnight — 20 fps Streaming Shimmer, Collapsible Group, `Markdown` & Two-Band `DiffView`
+*Collapsed exploration group preserving expanded child cache slots (`cache.BlockCache`), two-band red/green unified diff tinting, syntax-highlighted `Markdown`, workspace `Tree`, and CIELAB gradient scramble + cosine shimmer animation (`LiveClock: false` when idle).*
 
 ![Pulse demo — Midnight theme with 20 fps shimmer status bar, collapsed group, and DiffView](assets/demo-midnight-stream.png)
 
@@ -31,16 +38,16 @@ All screenshots below are rendered directly from live `120×32` `gfx.Buffer` cap
 
 - **2D Cell Grid, Liquid Glass Materiality & Zero-Alloc Diff Renderer (`gfx`)**: Flat row-major cell grid with automatic wide CJK/emoji overlap repair, clipped `SubView` viewports, perceptual CIELAB `Blend1D` gradients, Winmarchy-inspired **Liquid Glass materiality** (`MaterialGlass`, `MaterialBlurred`, `MaterialClear`, `MaterialSolid`, Tahoe TL/BR corner-light borders, multiplicative drop shadows, deterministic triangular frost grain, and transparent compositor blitting), and minimal CUP/SGR ANSI diffing wrapped in DEC mode 2026 synchronized output (`\x1b[?2026h`…`\x1b[?2026l`).
 - **Dual-Backend Architecture (`term` + `backend/uv`)**:
-  - Default clean-room `term.TTYBackend` (Unix raw mode + `SIGWINCH`, Windows VT console mode, streaming UTF-8/CSI/SS3/SGR mouse/bracketed paste decoder, panic/SIGINT idempotent restore) with **zero Charm dependencies** in root `go.mod`.
+  - Default clean-room `term.TTYBackend` (Unix raw mode + `SIGWINCH`, Windows VT console mode, streaming UTF-8/CSI/SS3/Kitty keyboard with `:event_type` release filtering/SGR mouse/bracketed paste decoder, pure-Go OSC 52 clipboard helpers, and panic/SIGINT idempotent restore) with **zero Charm dependencies** in root `go.mod`.
   - Optional isolated [`backend/uv`](backend/uv) Go sub-module wrapping `github.com/charmbracelet/ultraviolet` behind the exact same `term.Backend` interface.
 - **Deterministic Harness Primitives (`pulse`)**:
   - **Priority Overlay Stack (`OverlayStack`)**: `PriorityPreempt` (e.g. approval dialogs) atomically clears lower overlays and blocks non-preempt pushes until resolved.
   - **Accidental-Input Protection (`InputGrace`)**: 425 ms quiet window / 1500 ms hard cap / 500 ms reopen skip absorbs burst keystrokes before an approval modal accepts input.
-  - **5-Tier `FocusRouter`**: Explicit deterministic precedence (`invariant keys` → `PriorityPreempt + InputGrace` → `global shortcuts` → `top overlay` → `focused pane`).
+  - **5-Tier `FocusRouter` & `HitMap`**: Explicit deterministic keyboard precedence (`invariant keys` → `PriorityPreempt + InputGrace` → `global shortcuts` → `top overlay` → `focused pane`) plus Z-ordered mouse click-to-focus hit-testing (`HitMap`).
 - **Unified 20 fps Clock & Fluent Easing (`clock`)**: Single epoch/sequence-validated timer with a strict **zero-idle-tick invariant** (`LiveClock: false` arms zero timers), 2 s lost-tick recovery, reduced-motion fallback (1 s cadence / static frames), pure-Go 0-alloc **Fluent cubic-bezier easing** (`FluentOut`, `FluentInOut`, `FluentSnap` + `Transition`), plus shimmer, scramble, and reveal-pacer effects.
 - **Value-Equality Caching & Coalescing (`cache`)**: Generic `BlockCache[K, V]` separating width-epoch `Reset(width)` from theme/layout `Invalidate()` with independent group slots so collapsing a group never evicts child entries, plus a dirty-flag `Coalescer`.
-- **Non-Global Resolved Themes (`theme`)**: Immutable `Theme` values with 28 semantic tokens, WCAG contrast-checked `BadgeInk`, JSON overrides that bump `ThemeEpoch`, instance-scoped `Registry`, and 5 built-in themes including Winmarchy's **`halo`** and **`sumi`** alongside `midnight`, `oled-mono`, and `dawn`.
-- **Responsive Layout & Widgets (`layout`, `widget`)**: Exact integer `SplitRow`/`SplitCol` constraint solver, compact/wide `EpochTracker` (`120×30` default breakpoint), and composable widgets (`Text`, `Spinner`, `StatusBar`, `Toast`, `TextInput`, `FilterList`, `Viewport`, `Modal`, `ApprovalModal`, `DiffView`).
+- **Non-Global Resolved Themes (`theme`)**: Immutable `Theme` values with 28 semantic tokens, WCAG contrast-checked `BadgeInk`, JSON overrides that bump `ThemeEpoch`, instance-scoped `Registry`, and 5 built-in themes including Winmarchy's **`halo`** and **`sumi`** alongside `midnight`, `oled-mono`, and `dawn` (with tuned light-surface Liquid Glass optics).
+- **Responsive Layout & Widgets (`layout`, `widget`)**: Exact integer `SplitRow`/`SplitCol` constraint solver, compact/wide `EpochTracker` (`120×30` default breakpoint), and 12 composable widgets (`Text`, `Spinner`, `StatusBar`, `Toast`, `TextInput`, `TextArea`, `FilterList`, `Table`, `Tree`, `Markdown`, `Viewport`, `Modal`, `ApprovalModal`, `DiffView`).
 - **Headless Test Harness (`testkit`)**: Synchronous virtual-terminal `Harness` with controllable fake clock (`Advance`), key/paste/resize/theme injection, `PlainText()` golden snapshots, and zero-idle-tick assertions.
 
 ---
@@ -49,14 +56,14 @@ All screenshots below are rendered directly from live `120×32` `gfx.Buffer` cap
 
 ```
 github.com/mevarx/Pulse (root go.mod: stdlib + x/sys + x/term ONLY)
-├── pulse (root)     MVU Program, FrameContext, OverlayStack, InputGrace, FocusRouter, KeyMap, Stream
-├── term/            Backend interface, TTYBackend (Unix/Windows), MemoryBackend, InputDecoder, Caps
+├── pulse (root)     MVU Program, FrameContext, OverlayStack, InputGrace, FocusRouter, HitMap, KeyMap, Stream
+├── term/            Backend interface, TTYBackend (Unix/Windows), MemoryBackend, InputDecoder (Kitty), OSC 52 Clipboard, Caps
 ├── gfx/             2D Cell Buffer, SubView, Unicode Width, Style/CIELAB Blend1D, Liquid Glass, Diff, Compositor
 ├── clock/           20 fps Controller (no-idle-tick, Epoch/Seq), Fluent cubic-bezier easing, Shimmer/Scramble/Reveal
 ├── cache/           Generic BlockCache[K, V] (width vs theme epoch, group slots), Coalescer
 ├── layout/          Rect, Breakpoint/EpochTracker, exact integer SplitRow/SplitCol constraint solver
 ├── theme/           Immutable Theme & 28 semantic Tokens, WCAG BadgeInk, JSON overrides, Registry (halo/sumi/midnight/oled-mono/dawn)
-├── widget/          Text, Spinner, StatusBar, Toast, TextInput, FilterList, Viewport, Modal, ApprovalModal, DiffView
+├── widget/          Text, Spinner, StatusBar, Toast, TextInput, TextArea, FilterList, Table, Tree, Markdown, Viewport, Modal, ApprovalModal, DiffView
 ├── testkit/         Headless virtual-terminal Harness with fake clock & assertions
 ├── examples/demo/   Runnable Perrin-inspired agent harness demo + headless test suite
 └── backend/uv/      [Optional isolated sub-module] Ultraviolet backend implementing term.Backend
@@ -152,7 +159,11 @@ func main() {
 go run ./examples/demo
 ```
 
-In the demo, press `Ctrl+P` for the frosted Command Palette, `Ctrl+A` for the `PriorityPreempt` Approval Modal, `Ctrl+G` to cycle surface materials live (`glass` → `blurred` → `clear` → `solid`), `Ctrl+T` to cycle themes (`halo` → `sumi` → `midnight` → `oled-mono` → `dawn`), `Ctrl+S` to simulate 20 fps token streaming, and `Ctrl+B` / `Space` for sidebar and collapsible group toggles.
+In the demo, press `Ctrl+P` for the frosted Command Palette, `Ctrl+A` for the `PriorityPreempt` Approval Modal, `Ctrl+G` to cycle surface materials live (`glass` → `blurred` → `clear` → `solid`), `Ctrl+T` to cycle themes (`halo` → `sumi` → `midnight` → `oled-mono` → `dawn`), `Ctrl+Y` to copy a session summary via OSC 52, `Ctrl+S` to simulate 20 fps token streaming, `Ctrl+B` / `Space` for sidebar and collapsible group toggles, and `Tab` or click any pane (`HitMap`) to focus the multiline `TextArea` composer or workspace `Tree`.
+
+### Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) for architecture invariants, commit conventions, and verification commands.
 
 ### Run Tests & Benchmarks
 

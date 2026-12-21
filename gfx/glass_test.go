@@ -215,6 +215,66 @@ func TestDrawGlassBorderTahoeCornerLightAsymmetry(t *testing.T) {
 	}
 }
 
+func TestLightThemeGlassContrastAndMaterials(t *testing.T) {
+	t.Parallel()
+
+	// Dawn light theme palette values.
+	tint := RGB(255, 255, 255)
+	accent := RGB(37, 99, 235)
+	bgBackdrop := RGB(214, 224, 240)
+	fgBackdrop := RGB(30, 41, 59)
+
+	// Softer drop shadow on light surfaces vs dark surfaces.
+	lightGlass := DefaultGlassOpts(MaterialGlass, tint, accent, false)
+	darkGlass := DefaultGlassOpts(MaterialGlass, RGB(21, 24, 32), accent, true)
+	if lightGlass.ShadowStrength >= darkGlass.ShadowStrength {
+		t.Errorf("expected softer light shadow (%v) than dark shadow (%v)",
+			lightGlass.ShadowStrength, darkGlass.ShadowStrength)
+	}
+	if lightGlass.ShadowStrength < 0.15 || lightGlass.ShadowStrength > 0.30 {
+		t.Errorf("light ShadowStrength = %v, expected ~0.22", lightGlass.ShadowStrength)
+	}
+
+	// Render all 4 materials over identical light backdrop and verify distinct progression:
+	// Clear (closest to backdrop) < Glass < Blurred < Solid (pure tint).
+	sampleLum := func(mat Material) (Color, float64) {
+		b := NewBuffer(16, 10)
+		b.FillRect(0, 0, 16, 10, 'L', Style{Fg: fgBackdrop, Bg: bgBackdrop})
+		opts := DefaultGlassOpts(mat, tint, accent, false)
+		ApplyGlassRect(b, 2, 1, 12, 8, opts)
+		c := b.At(8, 5).Style.Bg
+		return c, c.RelativeLuminance()
+	}
+
+	cClear, lumClear := sampleLum(MaterialClear)
+	cGlass, lumGlass := sampleLum(MaterialGlass)
+	cBlurred, lumBlurred := sampleLum(MaterialBlurred)
+	cSolid, lumSolid := sampleLum(MaterialSolid)
+
+	if !(lumClear < lumGlass && lumGlass < lumBlurred && lumBlurred < lumSolid) {
+		t.Errorf("expected airy light material progression Clear < Glass < Blurred < Solid, got Clear=%+v(%v) Glass=%+v(%v) Blurred=%+v(%v) Solid=%+v(%v)",
+			cClear, lumClear, cGlass, lumGlass, cBlurred, lumBlurred, cSolid, lumSolid)
+	}
+
+	// Verify light glass border keeps a visible hairline at TR/BL and bright specular glint at TL/BR.
+	buf := NewBuffer(20, 10)
+	buf.FillRect(0, 0, 20, 10, ' ', Style{Fg: fgBackdrop, Bg: RGB(248, 250, 252)})
+	ApplyGlassRect(buf, 2, 1, 16, 8, lightGlass)
+	DrawGlassBorder(buf, 2, 1, 16, 8, lightGlass)
+
+	tlLum := buf.At(2, 1).Style.Fg.RelativeLuminance()
+	trLum := buf.At(17, 1).Style.Fg.RelativeLuminance()
+	blLum := buf.At(2, 8).Style.Fg.RelativeLuminance()
+	brLum := buf.At(17, 8).Style.Fg.RelativeLuminance()
+	if tlLum <= trLum || tlLum <= blLum || brLum <= trLum || brLum <= blLum {
+		t.Errorf("light Tahoe border asymmetry failed: TL=%v BR=%v TR=%v BL=%v", tlLum, brLum, trLum, blLum)
+	}
+	// Shadowed hairline (BL) must remain clearly distinguishable from pure white (not washed out).
+	if blLum > 0.70 {
+		t.Errorf("light border shadowed hairline too washed out: BL lum=%v", blLum)
+	}
+}
+
 func TestGlassWideRuneSafetyAndCompositorTransparency(t *testing.T) {
 	t.Parallel()
 

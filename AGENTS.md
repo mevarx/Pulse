@@ -65,16 +65,16 @@ Any PR or agent edit **must** preserve all of the following invariants:
 
 | Package | Path | Deps | Responsibility |
 |---|---|---|---|
-| `pulse` | `./*.go` | internal + stdlib | MVU `Model`/`Component`/`View`, `Program`, `FrameContext`, `Msg`/`Cmd` (`Batch`/`Sequence`/`Quit`), `OverlayStack`, `InputGrace`, `FocusRouter`, `KeyMap`, `Stream`/`CoalescedStream`. |
-| `term` | `./term/` | `x/sys`, `x/term` | `Backend` interface, `TTYBackend` (Unix raw+`SIGWINCH` / Windows VT console), `MemoryBackend`, streaming `InputDecoder` (UTF-8, CSI/SS3, SGR mouse, bracketed paste), `Caps` (`NO_COLOR` > `CLICOLOR_FORCE`), `MotionPolicy` (`off` > `reduced` > `auto`). |
+| `pulse` | `./*.go` | internal + stdlib | MVU `Model`/`Component`/`View`, `Program`, `FrameContext`, `Msg`/`Cmd` (`Batch`/`Sequence`/`Quit`), `OverlayStack`, `InputGrace`, `FocusRouter`, `HitMap`, `KeyMap`, `Stream`/`CoalescedStream`. |
+| `term` | `./term/` | `x/sys`, `x/term` | `Backend` interface, `TTYBackend` (Unix raw+`SIGWINCH` / Windows VT console), `MemoryBackend`, streaming `InputDecoder` (UTF-8, CSI/SS3, Kitty keyboard `:event_type`/functional keys, SGR mouse, bracketed paste), OSC 52 clipboard (`ClipboardWriteSeq`/`WriteClipboard`), `Caps` (`NO_COLOR` > `CLICOLOR_FORCE`), `MotionPolicy` (`off` > `reduced` > `auto`). |
 | `gfx` | `./gfx/` | stdlib only | Unicode display width (`RuneWidth`/`StringWidth`), `Color`/`Style`/CIELAB `LerpLAB`/`Blend1D`, 2D `Buffer` + clipped `SubView` with wide-rune overlap repair, minimal ANSI `Diff` (Mode 2026 sync output), Z-sorted `Compositor`, Liquid Glass materiality (`gfx/glass.go`). |
 | `clock` | `./clock/` | stdlib only | 20 FPS `Controller` (epoch/seq validation, no-idle-tick, 2s lost-tick recovery), pure clock math (`TickIndex`/`Frame`/`TickDelay`), visual effects (`ShimmerRuns`, `ScrambleRow`, `Ellipsis`, `AdvanceReveal`), Fluent cubic-bezier `Curve` & `Transition`. |
 | `cache` | `./cache/` | stdlib only | Generic value-keyed `BlockCache[K comparable, V any]` with independent `Groups` map, `Reset(width)` vs `Invalidate()`, and `Coalescer` dirty-flag batching. |
 | `layout` | `./layout/` | stdlib only | Integer `Rect` (`Empty`/`Inset`/`Contains`), responsive `Breakpoint` (`DefaultBreakpoint = {120, 30}`) + `EpochTracker`, exact integer water-filling `SplitRow`/`SplitCol` (`Spec`: `Fixed`/`Flex`/`Min`/`Max`). |
 | `theme` | `./theme/` | stdlib only | Immutable `Theme` value (28 semantic `Tokens` + `Overrides`/`SyntaxColors`), `Color{R, G, B uint8, Set bool}` (distinguishes `#000000` from unset), WCAG `ContrastRatio`/`BadgeInk`, `ParseJSONOverride`, thread-safe non-global `Registry`, 5 built-in themes. |
-| `widget` | `./widget/` | internal + stdlib | Starter components: `Text` (`TruncateToWidth`/`WrapText`), `Spinner`/`StatusBar`, sequence-stamped `Toast`, `TextInput`, `FilterList`, cached `Viewport[K]`, `Modal`/`ApprovalModal` (Liquid Glass + `PriorityPreempt` + `InputGrace`), two-band `DiffView`. |
+| `widget` | `./widget/` | internal + stdlib | Starter & harness components: `Text` (`TruncateToWidth`/`WrapText`), `Spinner`/`StatusBar`, sequence-stamped `Toast`, `TextInput`, multiline `TextArea`, `FilterList`, `Table`, collapsible `Tree`, cached syntax-highlighted `Markdown`, cached `Viewport[K]`, `Modal`/`ApprovalModal` (Liquid Glass + `PriorityPreempt` + `InputGrace`), two-band `DiffView`. |
 | `testkit` | `./testkit/` | internal + stdlib | Headless `Harness` with virtual `gfx.Buffer`, fake clock `Advance(d)`, `Send`/`SendKey`/`PressKey`/`Type`/`Paste`/`Resize`/`SetTheme`, `DrainCmds`, ANSI diff capture, `AssertContains`/`AssertNotContains`. |
-| `main` | `./examples/demo/` | internal + stdlib | Runnable Perrin-inspired showcase (`go run ./examples/demo`) demonstrating responsive layout, cached transcript + collapsible group, two-band diff, streaming, `Ctrl+P` palette, `Ctrl+A` approval preemption, `Ctrl+T` theme cycling, `Ctrl+G` material cycling. |
+| `main` | `./examples/demo/` | internal + stdlib | Runnable Perrin-inspired showcase (`go run ./examples/demo`) demonstrating responsive layout, cached transcript + collapsible group, syntax-highlighted `Markdown`, two-band `DiffView`, workspace `Tree`, multiline `TextArea` composer, `HitMap` click-to-focus, streaming, `Ctrl+P` palette, `Ctrl+A` approval preemption, `Ctrl+T` theme cycling, `Ctrl+G` material cycling, and `Ctrl+Y` OSC 52 copy. |
 | `uv` | `./backend/uv/` | separate `go.mod` | Optional `github.com/charmbracelet/ultraviolet` adapter (`UVBackend` implementing `term.Backend`) isolated via `replace github.com/mevarx/Pulse => ../..`. |
 
 ---
@@ -101,6 +101,14 @@ Any PR or agent edit **must** preserve all of the following invariants:
 4. **Top overlay** on `OverlayStack`: overlays with `Priority() >= PriorityModal` trap unhandled keys.
 5. **Focused pane** (`RegisterPane`, `UnregisterPane`, `Focus`, `SetFocus`, `Cycle`, `Panes`).
 
+### `pulse.HitMap` Z-Ordered Mouse Hit-Testing (`hit.go`)
+- Zero-global, reusable per-frame hit registry: `HitRegion{ID string, Rect layout.Rect, Z int}`, `NewHitMap()`, `Reset()`, `Register(id, rect, z)`, `HitTest(x, y) (string, bool)`, `Regions()`.
+- Precedence: highest `Z` wins; ties at equal `Z` break in favor of the last registered region (topmost painter wins).
+
+### `term` OSC 52 Clipboard & Kitty Keyboard Protocol (`term/clipboard.go`, `term/input.go`)
+- `ClipboardWriteSeq(text)` emits base64-encoded `\x1b]52;c;<b64>\x07`; `ClipboardClearSeq()` emits `\x1b]52;c;\x07`; `WriteClipboard(w, caps, text)` is a no-op when `caps.Dumb` is true.
+- `InputDecoder` parses Kitty keyboard CSI colon subparameters (`CSI codepoint[:shifted][:base];modifiers[:event_type] u`), cleanly ignoring key release events (`:3`), mapping Kitty PUA functional keys (`57344..57454`), and handling `CSI 1;mod P/Q/R/S` F1–F4.
+
 ### `clock.Controller` & Fluent Easing (`clock/clock.go`, `clock/effects.go`, `clock/easing.go`)
 - Constants: `DefaultFPS = 20`, `DefaultInterval = 50 * time.Millisecond`, `StaticRefresh = time.Second`, `LostTickAfter = 2 * time.Second`, `TickSlack = time.Microsecond`.
 - `Controller` (zero value ready):
@@ -121,7 +129,7 @@ Any PR or agent edit **must** preserve all of the following invariants:
 - **Wide-rune safety** (`gfx/buffer.go`): `Cell{Rune, Width, Style}` uses `Width == 0` for the trailing continuation cell of a width-2 CJK/emoji rune. Overwriting either half automatically clears its orphan partner half. `SubView` (`buf.Sub(x, y, w, h)`) strictly clips all draws and wide runes.
 - **Minimal Diff** (`gfx/diff.go`): `Diff(prev, curr, dst, DiffOpts{SyncOutput, TrueColor, NoColor})` skips unchanged cells and continuation cells, elides redundant CUP/SGR codes, emits 0 bytes on no-op frames, and wraps non-empty updates in `\x1b[?2026h`…`\x1b[?2026l` when `SyncOutput` is true.
 - **Liquid Glass Materiality** (`gfx/glass.go`, `gfx/compositor.go`):
-  - 4 materials (`gfx.Material`): `MaterialSolid`, `MaterialClear`, `MaterialBlurred`, `MaterialGlass` (`DefaultGlassOpts(mat, tint, accent, dark)`).
+  - 4 materials (`gfx.Material`): `MaterialSolid`, `MaterialClear`, `MaterialBlurred`, `MaterialGlass` (`DefaultGlassOpts(mat, tint, accent, dark)` — tuned separately for dark themes `Halo`/`Sumi`/`Midnight` and light theme `Dawn` with airy frost tint, softer `0.22` shadow, and crisp hairline + bright TL specular glint).
   - `ApplyShadow`: soft 2-col right + 1-row bottom multiplicative darkening preserving underlying runes.
   - `ApplyGlassRect`: luminance-adaptive CIELAB tinting, vibrancy lift (`1.30`), top-to-bottom vertical sheen, deterministic triangular monochrome frost grain, and softened backdrop glyphs.
   - `DrawGlassBorder`: Winmarchy/Tahoe optical border physics (`L = normalize(-0.55, -0.83)` dot outward normal + Tahoe TL/BR > TR/BL diagonal corner-light + `AccentColor` bezel prism).

@@ -1,0 +1,85 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test-linux:
+    name: Test, Vet, Fuzz & Isolation (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+
+      - name: Run race-detector test suite
+        run: go test -race -count=1 ./...
+
+      - name: Run go vet
+        run: go vet ./...
+
+      - name: Cross-compile and vet for Windows
+        env:
+          GOOS: windows
+          GOARCH: amd64
+        run: |
+          go build ./...
+          go vet ./...
+
+      - name: Fuzz terminal input decoder
+        run: go test -fuzz=FuzzDecodeInput -fuzztime=5s ./term/...
+
+      - name: Verify pure-stdlib isolation & minimal root go.mod
+        run: |
+          set -euo pipefail
+          # Root go.mod must contain zero Charm dependencies.
+          if grep -iE 'charmbracelet|charm\.land' go.mod; then
+            echo "ERROR: Charm dependency found in root go.mod" >&2
+            exit 1
+          fi
+          # Core pure-stdlib packages must have zero external (dotted) imports.
+          for pkg in ./gfx ./clock ./cache ./layout ./theme; do
+            ext=$(go list -f '{{range .Imports}}{{println .}}{{end}}' "$pkg" | grep '\.' || true)
+            if [ -n "$ext" ]; then
+              echo "ERROR: non-stdlib import in $pkg:" >&2
+              echo "$ext" >&2
+              exit 1
+            fi
+          done
+
+  test-windows:
+    name: Native Windows Build & Tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+
+      - name: Run test suite on Windows
+        run: go test -race -count=1 ./...
+
+      - name: Run go vet on Windows
+        run: go vet ./...
+
+  test-uv-backend:
+    name: Optional Ultraviolet Sub-Module (backend/uv)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/uv/go.mod
+
+      - name: Test, vet, and cross-compile backend/uv
+        working-directory: backend/uv
+        run: |
+          go test -race -count=1 ./...
+          go vet ./...
+          GOOS=windows GOARCH=amd64 go build ./...

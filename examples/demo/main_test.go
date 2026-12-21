@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bytes"
+	"strings"
 	"testing"
 	"time"
 
+	pulse "github.com/mevarx/Pulse"
 	"github.com/mevarx/Pulse/gfx"
 	"github.com/mevarx/Pulse/term"
 	"github.com/mevarx/Pulse/testkit"
@@ -289,5 +292,113 @@ func TestDemoMaterialCyclingAndWinmarchyThemes(t *testing.T) {
 		}
 		prevEpoch = h.Context().ThemeEpoch
 		h.AssertContains(t, "theme:"+wantName)
+	}
+}
+
+func TestDemoHitMapClickToFocusAndMultilineComposer(t *testing.T) {
+	t.Parallel()
+
+	m := NewDemoModel()
+	h := testkit.New(m, 130, 34, testkit.WithTheme(theme.Halo()))
+
+	if m.router.Focus() != paneTranscript {
+		t.Fatalf("initial focus = %q, want %q", m.router.Focus(), paneTranscript)
+	}
+
+	// Verify Markdown card & Tree sidebar render on initial screen.
+	h.AssertContains(t, "Zero-Alloc Render Summary")
+	h.AssertContains(t, "DefaultGlassOpts")
+	h.AssertContains(t, "WORKSPACE TREE")
+	h.AssertContains(t, "glass.go")
+
+	// Click inside composer rect via HitMap -> focuses multiline TextArea.
+	if m.composerRect.Empty() {
+		t.Fatal("expected non-empty composerRect after initial View")
+	}
+	h.Send(pulse.MouseMsg{MouseEvent: term.MouseEvent{
+		X:      m.composerRect.X + 2,
+		Y:      m.composerRect.Y,
+		Button: term.MouseButtonLeft,
+		Action: term.MouseActionPress,
+	}})
+	if m.router.Focus() != paneComposer || !m.composer.Focused() {
+		t.Fatalf("expected click on composer to focus paneComposer, got focus=%q focused=%v",
+			m.router.Focus(), m.composer.Focused())
+	}
+
+	// Type multiline text (Enter inserts newline, Ctrl+Enter submits).
+	h.Type("line one")
+	h.PressKey(term.KeyEnter, 0)
+	h.Type("line two")
+	if m.composer.LineCount() != 2 {
+		t.Fatalf("composer LineCount() = %d, want 2", m.composer.LineCount())
+	}
+	if got := m.composer.Value(); got != "line one\nline two" {
+		t.Fatalf("composer Value() = %q, want %q", got, "line one\nline two")
+	}
+	h.PressKey(term.KeyEnter, term.ModCtrl)
+	h.AssertContains(t, "Sent multiline prompt")
+	h.AssertContains(t, "line one")
+
+	// Click inside Tree rect -> focuses sidebar and toggles clicked folder node.
+	if m.treeRect.Empty() {
+		t.Fatal("expected non-empty treeRect in wide mode")
+	}
+	// Row 1 in defaultWorkspaceTree is "gfx/" (expanded by default); clicking collapses it.
+	h.Send(pulse.MouseMsg{MouseEvent: term.MouseEvent{
+		X:      m.treeRect.X + 2,
+		Y:      m.treeRect.Y + 1,
+		Button: term.MouseButtonLeft,
+		Action: term.MouseActionPress,
+	}})
+	if m.router.Focus() != paneSidebar {
+		t.Fatalf("expected click on tree to focus paneSidebar, got %q", m.router.Focus())
+	}
+	h.AssertNotContains(t, "glass.go")
+
+	// Click back on transcript -> focuses paneTranscript.
+	h.Send(pulse.MouseMsg{MouseEvent: term.MouseEvent{
+		X:      4,
+		Y:      3,
+		Button: term.MouseButtonLeft,
+		Action: term.MouseActionPress,
+	}})
+	if m.router.Focus() != paneTranscript {
+		t.Fatalf("expected click on transcript to focus paneTranscript, got %q", m.router.Focus())
+	}
+}
+
+func TestDemoOSC52CopyAndDawnLightGlass(t *testing.T) {
+	t.Parallel()
+
+	var clipBuf bytes.Buffer
+	m := NewDemoModel(WithClipboardWriter(&clipBuf))
+	h := testkit.New(m, 124, 32, testkit.WithTheme(theme.Dawn()))
+
+	// Ctrl+Y writes a valid OSC 52 escape sequence and displays toast confirmation.
+	h.SendKey(term.KeyEvent{Key: term.KeyRune, Rune: 'y', Mod: term.ModCtrl})
+	gotSeq := clipBuf.String()
+	if !strings.HasPrefix(gotSeq, "\x1b]52;c;") || !strings.HasSuffix(gotSeq, "\x07") {
+		t.Fatalf("unexpected OSC 52 sequence: %q", gotSeq)
+	}
+	h.AssertContains(t, "Copied summary via OSC 52")
+
+	// Open Command Palette on Dawn light theme -> verify Layer.Glass has Dark=false and softer shadow.
+	h.SendKey(term.KeyEvent{Key: term.KeyRune, Rune: 'p', Mod: term.ModCtrl})
+	var paletteLayer *gfx.Layer
+	for i := range h.View().Layers {
+		if h.View().Layers[i].Z == 10 {
+			paletteLayer = &h.View().Layers[i]
+			break
+		}
+	}
+	if paletteLayer == nil || paletteLayer.Glass == nil {
+		t.Fatal("expected translucent Glass layer on Dawn light theme")
+	}
+	if paletteLayer.Glass.Dark {
+		t.Error("expected Glass.Dark == false on Dawn light theme")
+	}
+	if paletteLayer.Glass.ShadowStrength > 0.30 {
+		t.Errorf("expected softer light-theme shadow strength <= 0.30, got %v", paletteLayer.Glass.ShadowStrength)
 	}
 }

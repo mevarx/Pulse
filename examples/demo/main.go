@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"strings"
@@ -19,9 +20,19 @@ import (
 
 const (
 	paneTranscript pulse.FocusID = "transcript"
-	overlayPalette               = "command-palette"
-	overlayApprove               = "approval-modal"
-	groupExplore                 = "explore"
+	paneComposer   pulse.FocusID = "composer"
+	paneSidebar    pulse.FocusID = "sidebar"
+
+	hitTranscript = "transcript"
+	hitComposer   = "composer"
+	hitSidebar    = "sidebar"
+	hitTree       = "tree"
+	hitPalette    = "palette"
+	hitApproval   = "approval"
+
+	overlayPalette = "command-palette"
+	overlayApprove = "approval-modal"
+	groupExplore   = "explore"
 )
 
 var themeOrder = []string{"halo", "sumi", "midnight", "oled-mono", "dawn"}
@@ -36,15 +47,22 @@ var materialOrder = []gfx.Material{
 var sampleDiff = strings.Join([]string{
 	"--- a/gfx/diff.go",
 	"+++ b/gfx/diff.go",
-	"@@ -62,6 +62,9 @@ func Diff(prev, curr *Buffer, dst *bytes.Buffer, opts DiffOpts) {",
-	" \t\t\tif c.Width == 0 {",
-	" \t\t\t\tcontinue",
-	" \t\t\t}",
+	"@@ -62,6 +62,8 @@ func Diff(prev, curr *Buffer, dst *bytes.Buffer, opts DiffOpts) {",
+	" \t\t\tif c.Width == 0 { continue }",
 	"-\t\t\tif !fullPaint && prev.Cells[rowOff+x] == c {",
 	"+\t\t\tif !fullPaint && cellsEqualEffective(prev.Cells[rowOff+x], c, opts) {",
 	" \t\t\t\tcontinue",
 	" \t\t\t}",
 	"+\t\t\t// Emit minimal CUP + SGR transitions with zero allocations.",
+}, "\n")
+
+var sampleMarkdown = strings.Join([]string{
+	"## Zero-Alloc Render Summary",
+	"Verified `gfx.Diff` and `ApplyGlassRect` stay at **0 B/op** across *120x40* frames:",
+	"```go",
+	"opts := gfx.DefaultGlassOpts(gfx.MaterialGlass, tint, accent, dark)",
+	"comp.Add(gfx.Layer{Buf: modal, X: x, Y: y, Z: 10, Glass: &opts})",
+	"```",
 }, "\n")
 
 var sampleStreamTokens = []string{
@@ -70,6 +88,11 @@ type approvalResolvedMsg struct {
 	Decision widget.ApprovalDecision
 }
 
+// composerSubmittedMsg is emitted when the multiline TextArea submits.
+type composerSubmittedMsg struct {
+	Text string
+}
+
 // paletteOverlay wraps widget.FilterList inside a widget.Modal as a PriorityNormal overlay.
 type paletteOverlay struct {
 	modal    widget.Modal
@@ -83,15 +106,16 @@ var _ pulse.Overlay = (*paletteOverlay)(nil)
 func newPaletteOverlay(mat gfx.Material, onSelect func(widget.ListItem) pulse.Cmd, onClose func()) *paletteOverlay {
 	items := []widget.ListItem{
 		{ID: "toggle-sidebar", Title: "Toggle Sidebar", Description: "Show/hide 32-col sidebar (Ctrl+B)", FilterValue: "toggle-sidebar sidebar layout"},
-		{ID: "switch-theme", Title: "Switch Theme", Description: "Cycle halo -> sumi -> midnight -> oled-mono -> dawn (Ctrl+T)", FilterValue: "switch-theme theme color halo sumi"},
+		{ID: "switch-theme", Title: "Switch Theme", Description: "Cycle halo -> sumi -> midnight -> oled-mono -> dawn (Ctrl+T)", FilterValue: "switch-theme theme color halo sumi dawn"},
 		{ID: "cycle-material", Title: "Cycle Surface Material", Description: "Cycle glass -> blurred -> clear -> solid (Ctrl+G)", FilterValue: "cycle-material surface material glass blurred clear solid"},
+		{ID: "copy-summary", Title: "Copy Summary (OSC 52)", Description: "Copy session summary to clipboard (Ctrl+Y)", FilterValue: "copy-summary clipboard osc52 yank"},
 		{ID: "simulate-stream", Title: "Simulate Stream", Description: "Stream tokens at 20 fps with live shimmer (Ctrl+S)", FilterValue: "simulate-stream stream tokens"},
 		{ID: "trigger-approval", Title: "Trigger Approval", Description: "Open PriorityPreempt approval modal (Ctrl+A)", FilterValue: "trigger-approval approval modal danger"},
 		{ID: "quit", Title: "Quit Demo", Description: "Exit Pulse demo cleanly (Ctrl+C)", FilterValue: "quit exit"},
 	}
 	fl := widget.NewFilterList(items)
 	fl.FilterInput.Placeholder = "Type a command..."
-	modal := widget.NewModal("Command Palette", 66, 14)
+	modal := widget.NewModal("Command Palette", 66, 15)
 	modal.Material = mat
 	return &paletteOverlay{
 		modal:    modal,
@@ -162,6 +186,50 @@ func (p *paletteOverlay) Layer(ctx pulse.FrameContext, canvasW, canvasH, z int) 
 	})
 }
 
+func defaultWorkspaceTree() []*widget.TreeNode {
+	return []*widget.TreeNode{
+		{
+			ID:       "root-pulse",
+			Label:    "Pulse",
+			Detail:   "go 1.24",
+			Expanded: true,
+			Children: []*widget.TreeNode{
+				{
+					ID:       "dir-gfx",
+					Label:    "gfx/",
+					Detail:   "0 alloc",
+					Expanded: true,
+					Children: []*widget.TreeNode{
+						{ID: "file-glass", Label: "glass.go", Detail: "Tahoe"},
+						{ID: "file-diff", Label: "diff.go", Detail: "2026"},
+					},
+				},
+				{
+					ID:       "dir-widget",
+					Label:    "widget/",
+					Detail:   "12 comps",
+					Expanded: false,
+					Children: []*widget.TreeNode{
+						{ID: "file-textarea", Label: "textarea.go"},
+						{ID: "file-markdown", Label: "markdown.go"},
+						{ID: "file-tree", Label: "tree.go"},
+					},
+				},
+				{
+					ID:       "dir-term",
+					Label:    "term/",
+					Detail:   "OSC 52",
+					Expanded: false,
+					Children: []*widget.TreeNode{
+						{ID: "file-clipboard", Label: "clipboard.go"},
+						{ID: "file-input", Label: "input.go"},
+					},
+				},
+			},
+		},
+	}
+}
+
 // DemoModel is a Perrin-inspired agent harness slice built on Pulse.
 type DemoModel struct {
 	registry    *theme.Registry
@@ -171,12 +239,27 @@ type DemoModel struct {
 
 	overlays *pulse.OverlayStack
 	router   *pulse.FocusRouter
+	hitMap   *pulse.HitMap
 
 	viewport  *widget.Viewport[transcriptKey]
 	diffView  *widget.DiffView
+	markdown  *widget.Markdown
+	composer  *widget.TextArea
+	tree      *widget.Tree
 	statusBar *widget.StatusBar
 	toast     *widget.Toast
 	coalescer cache.Coalescer
+
+	// Interactive layout rects recorded during View for HitMap click translation.
+	composerRect layout.Rect
+	treeRect     layout.Rect
+
+	// Clipboard sink (defaults to io.Discard in headless tests unless overridden).
+	clipboardOut     io.Writer
+	lastClipboardSeq string
+
+	// Submitted user prompts appended to transcript.
+	submittedPrompts []string
 
 	// Streaming state.
 	streaming     bool
@@ -200,23 +283,49 @@ func WithStreamDelay(d time.Duration) DemoOption {
 	}
 }
 
+// WithClipboardWriter sets the writer receiving OSC 52 clipboard escape sequences.
+func WithClipboardWriter(w io.Writer) DemoOption {
+	return func(m *DemoModel) {
+		m.clipboardOut = w
+	}
+}
+
 // NewDemoModel constructs a fresh DemoModel with zero package-level mutable state.
 func NewDemoModel(opts ...DemoOption) *DemoModel {
+	composer := widget.NewTextArea()
+	composer.Prompt = "❯ "
+	composer.Placeholder = "Ask Pulse... (Enter newline · Ctrl+Enter send · Click to focus)"
+	composer.MaxHeight = 3
+	composer.Wrap = true
+
 	m := &DemoModel{
-		registry:    theme.NewRegistry(),
-		themeIdx:    0,
-		sidebarOpen: true,
-		overlays:    pulse.NewOverlayStack(),
-		viewport:    widget.NewViewport[transcriptKey](),
-		diffView:    widget.NewDiffView(sampleDiff),
-		statusBar:   widget.NewStatusBar("Idle", "pulse-agent", "Pulse"),
-		toast:       widget.NewToast(),
-		streamStep:  90 * time.Millisecond,
+		registry:     theme.NewRegistry(),
+		themeIdx:     0,
+		sidebarOpen:  true,
+		overlays:     pulse.NewOverlayStack(),
+		hitMap:       pulse.NewHitMap(),
+		viewport:     widget.NewViewport[transcriptKey](),
+		diffView:     widget.NewDiffView(sampleDiff),
+		markdown:     widget.NewMarkdown(sampleMarkdown),
+		composer:     composer,
+		tree:         widget.NewTree(defaultWorkspaceTree()...),
+		statusBar:    widget.NewStatusBar("Idle", "pulse-agent", "Pulse"),
+		toast:        widget.NewToast(),
+		streamStep:   90 * time.Millisecond,
+		clipboardOut: io.Discard,
 	}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(m)
 		}
+	}
+
+	m.composer.OnSubmit = func(val string) pulse.Cmd {
+		trimmed := strings.TrimSpace(val)
+		if trimmed == "" {
+			return nil
+		}
+		return func() pulse.Msg { return composerSubmittedMsg{Text: trimmed} }
 	}
 
 	m.viewport.SetGroupRenderer(func(ctx pulse.FrameContext, groupID string, items []widget.ViewportItem[transcriptKey], width int) *gfx.Buffer {
@@ -236,6 +345,9 @@ func NewDemoModel(opts ...DemoOption) *DemoModel {
 	})
 	m.router.RegisterGlobal("ctrl+b", func(_ pulse.KeyMsg, ctx pulse.FrameContext) (pulse.Cmd, bool) {
 		m.sidebarOpen = !m.sidebarOpen
+		if !m.sidebarOpen && m.router.Focus() == paneSidebar {
+			m.setFocus(paneTranscript)
+		}
 		state := "shown"
 		if !m.sidebarOpen {
 			state = "hidden"
@@ -258,6 +370,10 @@ func NewDemoModel(opts ...DemoOption) *DemoModel {
 		m.cycleMaterial(ctx)
 		return nil, true
 	})
+	m.router.RegisterGlobal("ctrl+y", func(_ pulse.KeyMsg, ctx pulse.FrameContext) (pulse.Cmd, bool) {
+		m.copySummary(ctx)
+		return nil, true
+	})
 	m.router.RegisterGlobal("ctrl+a", func(_ pulse.KeyMsg, ctx pulse.FrameContext) (pulse.Cmd, bool) {
 		m.openApproval(ctx.Now)
 		return nil, true
@@ -265,8 +381,16 @@ func NewDemoModel(opts ...DemoOption) *DemoModel {
 	m.router.RegisterGlobal("ctrl+s", func(_ pulse.KeyMsg, ctx pulse.FrameContext) (pulse.Cmd, bool) {
 		return m.startStream(ctx), true
 	})
+
+	// Pane 1 (default focus): Transcript viewport.
 	m.router.RegisterPane(paneTranscript, func(msg pulse.KeyMsg, ctx pulse.FrameContext) (pulse.Cmd, bool) {
 		switch msg.String() {
+		case "tab":
+			m.cyclePaneFocus(ctx, 1)
+			return nil, true
+		case "shift+tab":
+			m.cyclePaneFocus(ctx, -1)
+			return nil, true
 		case "space":
 			collapsed := m.viewport.ToggleGroup(groupExplore)
 			if collapsed {
@@ -281,8 +405,61 @@ func NewDemoModel(opts ...DemoOption) *DemoModel {
 		}
 	})
 
+	// Pane 2: Multiline TextArea composer.
+	m.router.RegisterPane(paneComposer, func(msg pulse.KeyMsg, ctx pulse.FrameContext) (pulse.Cmd, bool) {
+		switch msg.String() {
+		case "tab":
+			m.cyclePaneFocus(ctx, 1)
+			return nil, true
+		case "shift+tab":
+			m.cyclePaneFocus(ctx, -1)
+			return nil, true
+		case "esc":
+			m.setFocus(paneTranscript)
+			return nil, true
+		default:
+			cmd := m.composer.Update(msg, ctx)
+			return cmd, true
+		}
+	})
+
+	// Pane 3: Sidebar workspace Tree.
+	m.router.RegisterPane(paneSidebar, func(msg pulse.KeyMsg, ctx pulse.FrameContext) (pulse.Cmd, bool) {
+		switch msg.String() {
+		case "tab":
+			m.cyclePaneFocus(ctx, 1)
+			return nil, true
+		case "shift+tab":
+			m.cyclePaneFocus(ctx, -1)
+			return nil, true
+		case "esc":
+			m.setFocus(paneTranscript)
+			return nil, true
+		default:
+			cmd := m.tree.Update(msg, ctx)
+			return cmd, true
+		}
+	})
+
 	m.rebuildItems()
 	return m
+}
+
+func (m *DemoModel) setFocus(id pulse.FocusID) {
+	m.router.SetFocus(id)
+	if id == paneComposer {
+		m.composer.Focus()
+	} else {
+		m.composer.Blur()
+	}
+}
+
+func (m *DemoModel) cyclePaneFocus(ctx pulse.FrameContext, delta int) {
+	next := m.router.Cycle(delta)
+	if next == paneSidebar && (ctx.Compact || !m.sidebarOpen) {
+		next = m.router.Cycle(delta)
+	}
+	m.setFocus(next)
 }
 
 func (m *DemoModel) Init() pulse.Cmd {
@@ -296,11 +473,14 @@ func (m *DemoModel) Update(msg pulse.Msg, ctx pulse.FrameContext) (pulse.Model, 
 		m.toast.Tick(ctx.Now)
 		return m, cmd
 
-	case pulse.MouseMsg:
-		if m.overlays.Empty() {
-			return m, m.viewport.Update(ev, ctx)
+	case pulse.PasteMsg:
+		if m.overlays.Empty() && m.router.Focus() == paneComposer {
+			return m, m.composer.Update(ev, ctx)
 		}
 		return m, nil
+
+	case pulse.MouseMsg:
+		return m, m.handleMouse(ev, ctx)
 
 	case pulse.TickMsg:
 		m.toast.Tick(ctx.Now)
@@ -315,6 +495,13 @@ func (m *DemoModel) Update(msg pulse.Msg, ctx pulse.FrameContext) (pulse.Model, 
 
 	case commandActionMsg:
 		return m, m.runCommand(ev.ID, ctx)
+
+	case composerSubmittedMsg:
+		m.submittedPrompts = append(m.submittedPrompts, ev.Text)
+		m.rebuildItems()
+		m.viewport.GotoBottom()
+		m.toast.Show(widget.ToastOK, "Sent multiline prompt", ctx.Now, 3*time.Second)
+		return m, nil
 
 	case approvalResolvedMsg:
 		m.lastDecision = ev.Decision
@@ -351,10 +538,55 @@ func (m *DemoModel) Update(msg pulse.Msg, ctx pulse.FrameContext) (pulse.Model, 
 	return m, nil
 }
 
+func (m *DemoModel) handleMouse(ev pulse.MouseMsg, ctx pulse.FrameContext) pulse.Cmd {
+	if ev.Action == term.MouseActionPress && ev.Button == term.MouseButtonLeft {
+		id, ok := m.hitMap.HitTest(ev.X, ev.Y)
+		if !ok {
+			return nil
+		}
+		switch id {
+		case hitApproval, hitPalette:
+			return nil
+		case hitComposer:
+			m.setFocus(paneComposer)
+			m.composer.ClickAt(ev.X-m.composerRect.X, ev.Y-m.composerRect.Y)
+			return nil
+		case hitTree:
+			m.setFocus(paneSidebar)
+			if node, found := m.tree.RowAtY(ev.Y - m.treeRect.Y); found && node != nil {
+				m.tree.Select(node)
+				if len(node.Children) > 0 {
+					m.tree.ToggleSelected()
+				}
+			}
+			return nil
+		case hitSidebar:
+			m.setFocus(paneSidebar)
+			return nil
+		case hitTranscript:
+			m.setFocus(paneTranscript)
+			return nil
+		}
+		return nil
+	}
+
+	if !m.overlays.Empty() {
+		return nil
+	}
+	if id, ok := m.hitMap.HitTest(ev.X, ev.Y); ok && (id == hitTree || id == hitSidebar) {
+		return m.tree.Update(ev, ctx)
+	}
+	return m.viewport.Update(ev, ctx)
+}
+
 func (m *DemoModel) View(ctx pulse.FrameContext) pulse.View {
 	w := max(ctx.Width, 1)
 	h := max(ctx.Height, 1)
 	tok := ctx.Theme.Tokens
+
+	m.hitMap.Reset()
+	m.composerRect = layout.Rect{}
+	m.treeRect = layout.Rect{}
 
 	root := gfx.NewBuffer(w, h)
 	root.Clear(ctx.Style(tok.FgBase, tok.BgBase))
@@ -373,29 +605,48 @@ func (m *DemoModel) View(ctx pulse.FrameContext) pulse.View {
 
 	// 2. Responsive body: wide shows 32-col sidebar when open; compact (<120x30) hides sidebar.
 	showSidebar := !ctx.Compact && m.sidebarOpen && bodyRect.W >= 48
+	var mainCol layout.Rect
 	if showSidebar {
 		cols := layout.SplitRow(bodyRect, 1, layout.Flex(1), layout.Fixed(32))
-		m.renderTranscript(ctx, root, cols[0])
-		// Vertical separator.
+		mainCol = cols[0]
 		sepX := cols[0].X + cols[0].W
-		for y := bodyRect.Y; y < bodyRect.Y+bodyRect.H; y++ {
-			root.Set(sepX, y, '│', ctx.Style(tok.Separator, tok.BgBase))
+		sepCol := tok.Separator
+		if m.router.Focus() == paneSidebar {
+			sepCol = tok.BorderFocused
 		}
+		for y := bodyRect.Y; y < bodyRect.Y+bodyRect.H; y++ {
+			root.Set(sepX, y, '│', ctx.Style(sepCol, tok.BgBase))
+		}
+		m.hitMap.Register(hitSidebar, cols[1], 1)
 		m.renderSidebar(ctx, root, cols[1])
 	} else {
-		m.renderTranscript(ctx, root, bodyRect)
+		mainCol = bodyRect
+	}
+
+	// Split main column into Transcript Viewport + Divider + Multiline TextArea Composer.
+	if mainCol.H >= 8 {
+		mainRows := layout.SplitCol(mainCol, 0, layout.Flex(1), layout.Fixed(1), layout.Fixed(3))
+		m.hitMap.Register(hitTranscript, mainRows[0], 1)
+		m.renderTranscript(ctx, root, mainRows[0])
+		m.renderComposerDivider(ctx, root, mainRows[1])
+		m.composerRect = mainRows[2]
+		m.hitMap.Register(hitComposer, mainRows[2], 1)
+		m.renderComposer(ctx, root, mainRows[2])
+	} else {
+		m.hitMap.Register(hitTranscript, mainCol, 1)
+		m.renderTranscript(ctx, root, mainCol)
 	}
 
 	// 3. Status bar.
-	m.statusBar.Metrics = fmt.Sprintf("%dx%d | theme:%s(e%d) | mat:%s | layout:e%d",
-		w, h, ctx.Theme.Name, ctx.ThemeEpoch, m.material().String(), ctx.LayoutEpoch)
+	m.statusBar.Metrics = fmt.Sprintf("%dx%d | theme:%s(e%d) | mat:%s | focus:%s | layout:e%d",
+		w, h, ctx.Theme.Name, ctx.ThemeEpoch, m.material().String(), m.router.Focus(), ctx.LayoutEpoch)
 	if statusRect.H > 0 {
 		sbBuf := gfx.NewBuffer(statusRect.W, statusRect.H)
 		m.statusBar.Render(ctx, sbBuf)
 		blitBuffer(root, sbBuf, statusRect.X, statusRect.Y)
 	}
 
-	// 4. Overlay & toast layers.
+	// 4. Overlay & toast layers (registered into HitMap at higher Z).
 	var layers []gfx.Layer
 	mat := m.material()
 	for i, ov := range m.overlays.All() {
@@ -403,10 +654,18 @@ func (m *DemoModel) View(ctx pulse.FrameContext) pulse.View {
 		switch o := ov.(type) {
 		case *paletteOverlay:
 			o.modal.Material = mat
-			layers = append(layers, o.Layer(ctx, w, h, z))
+			layer := o.Layer(ctx, w, h, z)
+			layers = append(layers, layer)
+			if layer.Buf != nil {
+				m.hitMap.Register(hitPalette, layout.Rect{X: layer.X, Y: layer.Y, W: layer.Buf.Width, H: layer.Buf.Height}, z)
+			}
 		case *widget.ApprovalModal:
 			o.Material = mat
-			layers = append(layers, o.Layer(ctx, w, h, z+100))
+			layer := o.Layer(ctx, w, h, z+100)
+			layers = append(layers, layer)
+			if layer.Buf != nil {
+				m.hitMap.Register(hitApproval, layout.Rect{X: layer.X, Y: layer.Y, W: layer.Buf.Width, H: layer.Buf.Height}, z+100)
+			}
 		default:
 			ovBuf := gfx.NewBuffer(w, h)
 			ov.Render(ctx, ovBuf)
@@ -455,7 +714,7 @@ func (m *DemoModel) renderHeader(ctx pulse.FrameContext, root *gfx.Buffer, r lay
 	if ctx.Compact {
 		mode = "COMPACT"
 	}
-	meta := fmt.Sprintf("  [%s] [%s]  Ctrl+P Palette · Ctrl+A Approve · Ctrl+G Material · Ctrl+T Theme · Ctrl+S Stream · Ctrl+B Sidebar", mode, m.material().String())
+	meta := fmt.Sprintf("  [%s] [%s]  Ctrl+P Palette · Ctrl+A Approve · Ctrl+G Material · Ctrl+T Theme · Ctrl+Y Copy · Ctrl+S Stream", mode, m.material().String())
 	root.WriteString(x, r.Y, widget.TruncateToWidth(meta, max(0, r.X+r.W-x)), ctx.Style(tok.FgSubtle, bg))
 }
 
@@ -466,6 +725,39 @@ func (m *DemoModel) renderTranscript(ctx pulse.FrameContext, root *gfx.Buffer, r
 	vpBuf := gfx.NewBuffer(r.W, r.H)
 	m.viewport.Render(ctx, vpBuf)
 	blitBuffer(root, vpBuf, r.X, r.Y)
+}
+
+func (m *DemoModel) renderComposerDivider(ctx pulse.FrameContext, root *gfx.Buffer, r layout.Rect) {
+	if r.Empty() {
+		return
+	}
+	tok := ctx.Theme.Tokens
+	lineCol := tok.Separator
+	labelCol := tok.FgMuted
+	label := " COMPOSER (Tab or Click) "
+	if m.router.Focus() == paneComposer {
+		lineCol = tok.BorderFocused
+		labelCol = tok.Primary
+		label = " COMPOSER ● FOCUSED (Enter newline · Ctrl+Enter send) "
+	}
+	root.FillRect(r.X, r.Y, r.W, 1, '─', ctx.Style(lineCol, tok.BgBase))
+	root.WriteString(r.X+1, r.Y, widget.TruncateToWidth(label, max(0, r.W-2)), ctx.Style(labelCol, tok.BgBase).Bold())
+}
+
+func (m *DemoModel) renderComposer(ctx pulse.FrameContext, root *gfx.Buffer, r layout.Rect) {
+	if r.Empty() {
+		return
+	}
+	tok := ctx.Theme.Tokens
+	bg := tok.BgSubtle
+	if m.router.Focus() == paneComposer {
+		bg = tok.BgElevated
+	}
+	root.FillRect(r.X, r.Y, r.W, r.H, ' ', ctx.Style(tok.FgBase, bg))
+	taBuf := gfx.NewBuffer(r.W, r.H)
+	taBuf.Clear(ctx.Style(tok.FgBase, bg))
+	m.composer.Render(ctx, taBuf)
+	blitBuffer(root, taBuf, r.X, r.Y)
 }
 
 func (m *DemoModel) renderSidebar(ctx pulse.FrameContext, root *gfx.Buffer, r layout.Rect) {
@@ -484,7 +776,7 @@ func (m *DemoModel) renderSidebar(ctx pulse.FrameContext, root *gfx.Buffer, r la
 
 	y := 0
 	sv.WriteString(1, y, "SESSION SIDEBAR", hdrSt)
-	y += 2
+	y++
 
 	lines := []struct{ k, v string }{
 		{"Theme:", fmt.Sprintf("%s (e%d)", ctx.Theme.Name, ctx.ThemeEpoch)},
@@ -492,7 +784,6 @@ func (m *DemoModel) renderSidebar(ctx pulse.FrameContext, root *gfx.Buffer, r la
 		{"Layout:", fmt.Sprintf("wide (e%d)", ctx.LayoutEpoch)},
 		{"Cache:", fmt.Sprintf("%d renders", m.viewport.Renders())},
 		{"Stream:", map[bool]string{true: "active (20fps)", false: "idle (0 ticks)"}[m.streaming]},
-		{"Group:", map[bool]string{true: "collapsed", false: "expanded"}[m.viewport.IsCollapsed(groupExplore)]},
 	}
 	for _, ln := range lines {
 		if y >= r.H {
@@ -501,6 +792,30 @@ func (m *DemoModel) renderSidebar(ctx pulse.FrameContext, root *gfx.Buffer, r la
 		sv.WriteString(1, y, ln.k, keySt)
 		sv.WriteString(10, y, widget.TruncateToWidth(ln.v, max(0, r.W-11)), valSt)
 		y++
+	}
+
+	// Workspace Tree section.
+	y++
+	if y < r.H {
+		treeHdr := "WORKSPACE TREE"
+		if m.router.Focus() == paneSidebar {
+			treeHdr = "WORKSPACE TREE ●"
+		}
+		sv.WriteString(1, y, treeHdr, hdrSt)
+		y++
+	}
+
+	// Reserve space at bottom for compact shortcuts.
+	const shortcutLines = 8
+	treeH := max(0, min(10, r.H-y-shortcutLines-1))
+	if treeH > 0 {
+		m.treeRect = layout.Rect{X: r.X + 1, Y: r.Y + y, W: max(1, r.W-2), H: treeH}
+		m.hitMap.Register(hitTree, m.treeRect, 2)
+		treeBuf := gfx.NewBuffer(m.treeRect.W, m.treeRect.H)
+		treeBuf.Clear(ctx.Style(tok.FgBase, bg))
+		m.tree.Render(ctx, treeBuf)
+		blitBuffer(root, treeBuf, m.treeRect.X, m.treeRect.Y)
+		y += treeH
 	}
 
 	y++
@@ -513,10 +828,9 @@ func (m *DemoModel) renderSidebar(ctx pulse.FrameContext, root *gfx.Buffer, r la
 		"Ctrl+A  Approval Modal",
 		"Ctrl+G  Cycle Material",
 		"Ctrl+T  Cycle Theme",
+		"Ctrl+Y  Copy (OSC 52)",
 		"Ctrl+S  Simulate Stream",
-		"Ctrl+B  Toggle Sidebar",
-		"Space   Toggle Group",
-		"Ctrl+C  Quit",
+		"Tab     Cycle Focus",
 	}
 	for _, h := range hints {
 		if y >= r.H {
@@ -546,6 +860,16 @@ func (m *DemoModel) cycleMaterial(ctx pulse.FrameContext) {
 		}
 	}
 	m.toast.Show(widget.ToastInfo, "Material: "+mat.String(), ctx.Now, 3*time.Second)
+}
+
+func (m *DemoModel) copySummary(ctx pulse.FrameContext) {
+	summary := fmt.Sprintf("Pulse Harness | theme=%s material=%s renders=%d",
+		ctx.Theme.Name, m.material().String(), m.viewport.Renders())
+	m.lastClipboardSeq = term.ClipboardWriteSeq(summary)
+	if m.clipboardOut != nil {
+		_ = term.WriteClipboard(m.clipboardOut, ctx.Caps, summary)
+	}
+	m.toast.Show(widget.ToastOK, "Copied summary via OSC 52", ctx.Now, 3*time.Second)
 }
 
 func (m *DemoModel) openPalette() {
@@ -586,7 +910,7 @@ func (m *DemoModel) cycleTheme(ctx pulse.FrameContext) pulse.Cmd {
 	nextName := themeOrder[nextIdx]
 	nextTheme, ok := m.registry.Get(nextName)
 	if !ok {
-		nextTheme = theme.Midnight()
+		nextTheme = theme.Halo()
 	}
 	m.themeIdx = nextIdx
 	return func() pulse.Msg {
@@ -666,6 +990,9 @@ func (m *DemoModel) runCommand(id string, ctx pulse.FrameContext) pulse.Cmd {
 	case "cycle-material":
 		m.cycleMaterial(ctx)
 		return nil
+	case "copy-summary":
+		m.copySummary(ctx)
+		return nil
 	case "simulate-stream":
 		return m.startStream(ctx)
 	case "trigger-approval":
@@ -681,6 +1008,7 @@ func (m *DemoModel) runCommand(id string, ctx pulse.FrameContext) pulse.Cmd {
 
 func (m *DemoModel) rebuildItems() {
 	diffView := m.diffView
+	md := m.markdown
 	streamText := m.streamText
 	streaming := m.streaming
 
@@ -734,6 +1062,37 @@ func (m *DemoModel) rebuildItems() {
 				return buf
 			},
 		},
+		{
+			Key: transcriptKey{ID: "markdown-card", Version: 1},
+			Render: func(ctx pulse.FrameContext, width int) *gfx.Buffer {
+				tok := ctx.Theme.Tokens
+				innerW := max(1, width-2)
+				mdBuf := md.Buffer(ctx, innerW)
+				buf := gfx.NewBuffer(width, mdBuf.Height+1)
+				buf.Clear(ctx.Style(tok.FgBase, tok.BgBase))
+				blitBuffer(buf, mdBuf, 1, 0)
+				return buf
+			},
+		},
+	}
+
+	for i, p := range m.submittedPrompts {
+		promptText := p
+		idx := i
+		items = append(items, widget.ViewportItem[transcriptKey]{
+			Key: transcriptKey{ID: fmt.Sprintf("user-%d", idx), Version: 1, TextLen: len(promptText)},
+			Render: func(ctx pulse.FrameContext, width int) *gfx.Buffer {
+				tok := ctx.Theme.Tokens
+				lines := widget.WrapText(promptText, max(1, width-2))
+				buf := gfx.NewBuffer(width, len(lines)+2)
+				buf.Clear(ctx.Style(tok.FgBase, tok.BgBase))
+				buf.WriteString(1, 0, "USER PROMPT", ctx.Style(tok.Primary, tok.BgBase).Bold())
+				for row, ln := range lines {
+					buf.WriteString(1, row+1, ln, ctx.Style(tok.FgBase, tok.BgBase))
+				}
+				return buf
+			},
+		})
 	}
 
 	if streamText != "" || streaming {
@@ -783,7 +1142,7 @@ func blitBuffer(dst, src *gfx.Buffer, x, y int) {
 }
 
 func main() {
-	model := NewDemoModel()
+	model := NewDemoModel(WithClipboardWriter(os.Stdout))
 	p := pulse.NewProgram(model, pulse.WithTheme(theme.Halo()))
 	if err := p.Run(context.Background()); err != nil {
 		fmt.Fprintf(os.Stderr, "pulse demo error: %v\n", err)

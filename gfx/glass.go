@@ -56,12 +56,16 @@ type GlassOpts struct {
 // DefaultGlassOpts returns tuned Winmarchy defaults for the given material,
 // tint/accent colors, and dark/light polarity.
 func DefaultGlassOpts(mat Material, tint, accent Color, dark bool) GlassOpts {
+	shadowStrength := 0.45
+	if !dark {
+		shadowStrength = 0.22
+	}
 	opts := GlassOpts{
 		Material:       mat,
 		TintColor:      tint,
 		AccentColor:    accent,
 		Shadow:         true,
-		ShadowStrength: 0.45,
+		ShadowStrength: shadowStrength,
 		Dark:           dark,
 		Border:         BorderRounded,
 	}
@@ -73,24 +77,42 @@ func DefaultGlassOpts(mat Material, tint, accent Color, dark bool) GlassOpts {
 		opts.CornerLight = 0.0
 		opts.Noise = 0.0
 	case MaterialClear:
-		opts.TintAlpha = 0.06
+		if dark {
+			opts.TintAlpha = 0.06
+			opts.ShadowStrength = 0.38
+		} else {
+			opts.TintAlpha = 0.10
+			opts.ShadowStrength = 0.18
+		}
 		opts.Vibrancy = 1.05
 		opts.GlowWeight = 0.25
 		opts.CornerLight = 0.55
 		opts.Noise = 0.0
-		opts.ShadowStrength = 0.38
 	case MaterialBlurred:
-		opts.TintAlpha = 0.68
+		if dark {
+			opts.TintAlpha = 0.68
+			opts.Noise = 0.025
+		} else {
+			opts.TintAlpha = 0.76
+			opts.Noise = 0.016
+		}
 		opts.Vibrancy = 1.08
 		opts.GlowWeight = 0.20
 		opts.CornerLight = 0.35
-		opts.Noise = 0.025
 	case MaterialGlass:
-		opts.TintAlpha = 0.26
-		opts.Vibrancy = 1.30
-		opts.GlowWeight = 0.35
-		opts.CornerLight = 0.65
-		opts.Noise = 0.02
+		if dark {
+			opts.TintAlpha = 0.26
+			opts.Vibrancy = 1.30
+			opts.GlowWeight = 0.35
+			opts.CornerLight = 0.65
+			opts.Noise = 0.02
+		} else {
+			opts.TintAlpha = 0.38
+			opts.Vibrancy = 1.22
+			opts.GlowWeight = 0.40
+			opts.CornerLight = 0.72
+			opts.Noise = 0.014
+		}
 	default:
 		opts.Material = MaterialSolid
 		opts.TintAlpha = 1.0
@@ -229,14 +251,24 @@ func ApplyGlassRect(buf *Buffer, x, y, w, h int, opts GlassOpts) {
 				newBg = lerpToLAB(vibrantBg, tintL, tintA, tintB, adaptAlpha)
 
 				// Top-to-bottom vertical optical sheen: subtle lift at top, gentle depth at bottom.
-				lift := 0.075 * max(glow, 0.25)
-				depth := 0.045 * max(glow, 0.25)
+				var lift, depth float64
+				if opts.Dark {
+					lift = 0.075 * max(glow, 0.25)
+					depth = 0.045 * max(glow, 0.25)
+				} else {
+					lift = 0.060 * max(glow, 0.25)
+					depth = 0.032 * max(glow, 0.25)
+				}
 				sheen := (1.0-ty)*lift - ty*depth
 				if noiseAmp > 0 {
 					sheen += frostGrain(col, row) * noiseAmp
 				}
 				newBg = addMonochromeDelta(newBg, sheen)
-				fgFade = 0.64
+				if opts.Dark {
+					fgFade = 0.64
+				} else {
+					fgFade = 0.56
+				}
 				cell.Style.Attrs |= AttrDim
 			}
 
@@ -297,15 +329,17 @@ func DrawGlassBorder(buf *Buffer, x, y, w, h int, opts GlassOpts) {
 
 	// Base rim and specular peak colors.
 	var baseRim Color
-	if opts.Dark {
-		baseRim = LerpLAB(tint, RGB(120, 130, 150), 0.36)
-	} else {
-		baseRim = LerpLAB(tint, RGB(96, 104, 118), 0.42)
-	}
-
 	glow := clamp01(opts.GlowWeight)
 	cornerLight := clamp01(opts.CornerLight)
-	specPeak := LerpLAB(RGB(255, 255, 255), accent, clamp01(glow*0.48))
+	var specPeak Color
+	if opts.Dark {
+		baseRim = LerpLAB(tint, RGB(120, 130, 150), 0.36)
+		specPeak = LerpLAB(RGB(255, 255, 255), accent, clamp01(glow*0.48))
+	} else {
+		// Subtle cool hairline on light surfaces paired with a crisp bright TL specular glint.
+		baseRim = LerpLAB(tint, RGB(112, 122, 140), 0.54)
+		specPeak = LerpLAB(RGB(255, 255, 255), accent, clamp01(glow*0.24))
+	}
 
 	// Normalized top-left directional light vector L = normalize(-0.55, -0.83).
 	const (

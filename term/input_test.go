@@ -180,6 +180,56 @@ func TestInputDecoderSequences(t *testing.T) {
 				PasteEvent{Text: "foo\x1b[201bar"},
 			},
 		},
+		{
+			name:  "kitty keyboard press repeat ignore release",
+			input: "\x1b[97;1:1u\x1b[97;1:2u\x1b[97;1:3u\x1b[99;5:1u\x1b[99;5:3u",
+			want: []Event{
+				KeyEvent{Key: KeyRune, Rune: 'a'},
+				KeyEvent{Key: KeyRune, Rune: 'a'},
+				KeyEvent{Key: KeyRune, Rune: 'c', Mod: ModCtrl},
+			},
+		},
+		{
+			name:  "kitty shifted codepoints and base layout",
+			input: "\x1b[97:65;2u\x1b[47:63:47;2:1u\x1b[97:65;6u\x1b[97:65;2:3u",
+			want: []Event{
+				KeyEvent{Key: KeyRune, Rune: 'A'},
+				KeyEvent{Key: KeyRune, Rune: '?'},
+				KeyEvent{Key: KeyRune, Rune: 'A', Mod: ModCtrl | ModShift},
+			},
+		},
+		{
+			name:  "kitty functional PUA keys and modifier-only ignore",
+			input: "\x1b[57344u\x1b[57345;5u\x1b[57346;2u\x1b[57347u\x1b[57348u\x1b[57349u\x1b[57350u\x1b[57351u\x1b[57352u\x1b[57353u\x1b[57354u\x1b[57355u\x1b[57356u\x1b[57357u\x1b[57364u\x1b[57375;3u\x1b[57441;2u\x1b[57442;5:3u",
+			want: []Event{
+				KeyEvent{Key: KeyEscape},
+				KeyEvent{Key: KeyEnter, Mod: ModCtrl},
+				KeyEvent{Key: KeyBackTab},
+				KeyEvent{Key: KeyBackspace},
+				KeyEvent{Key: KeyInsert},
+				KeyEvent{Key: KeyDelete},
+				KeyEvent{Key: KeyLeft},
+				KeyEvent{Key: KeyRight},
+				KeyEvent{Key: KeyUp},
+				KeyEvent{Key: KeyDown},
+				KeyEvent{Key: KeyPgUp},
+				KeyEvent{Key: KeyPgDn},
+				KeyEvent{Key: KeyHome},
+				KeyEvent{Key: KeyEnd},
+				KeyEvent{Key: KeyF1},
+				KeyEvent{Key: KeyF12, Mod: ModAlt},
+			},
+		},
+		{
+			name:  "CSI 1;mod P/Q/R/S F1-F4 and release ignore",
+			input: "\x1b[1;5P\x1b[1;2Q\x1b[1;3R\x1b[1;6S\x1b[1;5:3P\x1b[1;5:3A\x1b[5;1:3~",
+			want: []Event{
+				KeyEvent{Key: KeyF1, Mod: ModCtrl},
+				KeyEvent{Key: KeyF2, Mod: ModShift},
+				KeyEvent{Key: KeyF3, Mod: ModAlt},
+				KeyEvent{Key: KeyF4, Mod: ModCtrl | ModShift},
+			},
+		},
 	}
 
 	for _, tc := range tests {
@@ -256,6 +306,8 @@ func FuzzDecodeInput(f *testing.F) {
 		[]byte("\x1b[1;2;3;4;5;6;7;8;9;10;11;12;13;14;15;16;17;18;19;20;21;22;23;24;25~"),
 		[]byte{0xff, 0xfe, 0x1b, '[', 0x00, 0x80, 0xf0, 0x9f},
 		[]byte("日本語🚀\x1bλ"),
+		[]byte("\x1b[97:65:97;2:1u\x1b[57364;5:3u\x1b[1;5P"),
+		[]byte("\x1b[:::::;:::::u"),
 	}
 	for _, s := range seeds {
 		f.Add(s)
