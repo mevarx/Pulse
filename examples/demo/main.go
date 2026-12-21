@@ -1,0 +1,740 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+	"strings"
+	"time"
+
+	pulse "github.com/mevarx/Pulse"
+	"github.com/mevarx/Pulse/cache"
+	"github.com/mevarx/Pulse/gfx"
+	"github.com/mevarx/Pulse/layout"
+	"github.com/mevarx/Pulse/term"
+	"github.com/mevarx/Pulse/theme"
+	"github.com/mevarx/Pulse/widget"
+)
+
+const (
+	paneTranscript pulse.FocusID = "transcript"
+	overlayPalette               = "command-palette"
+	overlayApprove               = "approval-modal"
+	groupExplore                 = "explore"
+)
+
+var themeOrder = []string{"midnight", "oled-mono", "dawn"}
+
+var sampleDiff = strings.Join([]string{
+	"--- a/gfx/diff.go",
+	"+++ b/gfx/diff.go",
+	"@@ -62,6 +62,9 @@ func Diff(prev, curr *Buffer, dst *bytes.Buffer, opts DiffOpts) {",
+	" \t\t\tif c.Width == 0 {",
+	" \t\t\t\tcontinue",
+	" \t\t\t}",
+	"-\t\t\tif !fullPaint && prev.Cells[rowOff+x] == c {",
+	"+\t\t\tif !fullPaint && cellsEqualEffective(prev.Cells[rowOff+x], c, opts) {",
+	" \t\t\t\tcontinue",
+	" \t\t\t}",
+	"+\t\t\t// Emit minimal CUP + SGR transitions with zero allocations.",
+}, "\n")
+
+var sampleStreamTokens = []string{
+	"Analyzing ", "diff renderer ", "hot path... ",
+	"Verified 0 B/op across ", "DiffSingleCell, ", "DiffFullFrame, ",
+	"and Compositor. ", "All invariants green.",
+}
+
+// transcriptKey is a comparable cache key for Viewport[transcriptKey].
+type transcriptKey struct {
+	ID      string
+	Version int
+	TextLen int
+}
+
+// commandActionMsg is emitted when a command is picked from the Command Palette.
+type commandActionMsg struct {
+	ID string
+}
+
+// approvalResolvedMsg is emitted when the ApprovalModal resolves.
+type approvalResolvedMsg struct {
+	Decision widget.ApprovalDecision
+}
+
+// paletteOverlay wraps widget.FilterList inside a widget.Modal as a PriorityNormal overlay.
+type paletteOverlay struct {
+	modal    widget.Modal
+	list     *widget.FilterList
+	onSelect func(item widget.ListItem) pulse.Cmd
+	onClose  func()
+}
+
+var _ pulse.Overlay = (*paletteOverlay)(nil)
+
+func newPaletteOverlay(onSelect func(widget.ListItem) pulse.Cmd, onClose func()) *paletteOverlay {
+	items := []widget.ListItem{
+		{ID: "toggle-sidebar", Title: "Toggle Sidebar", Description: "Show/hide 32-col sidebar (Ctrl+B)", FilterValue: "toggle-sidebar sidebar layout"},
+		{ID: "switch-theme", Title: "Switch Theme", Description: "Cycle midnight -> oled-mono -> dawn (Ctrl+T)", FilterValue: "switch-theme theme color"},
+		{ID: "simulate-stream", Title: "Simulate Stream", Description: "Stream tokens at 20 fps with live shimmer (Ctrl+S)", FilterValue: "simulate-stream stream tokens"},
+		{ID: "trigger-approval", Title: "Trigger Approval", Description: "Open PriorityPreempt approval modal (Ctrl+A)", FilterValue: "trigger-approval approval modal danger"},
+		{ID: "quit", Title: "Quit Demo", Description: "Exit Pulse demo cleanly (Ctrl+C)", FilterValue: "quit exit"},
+	}
+	fl := widget.NewFilterList(items)
+	fl.FilterInput.Placeholder = "Type a command..."
+	return &paletteOverlay{
+		modal:    widget.NewModal("Command Palette", 62, 13),
+		list:     fl,
+		onSelect: onSelect,
+		onClose:  onClose,
+	}
+}
+
+func (p *paletteOverlay) ID() string              { return overlayPalette }
+func (p *paletteOverlay) Priority() pulse.Priority { return pulse.PriorityNormal }
+
+func (p *paletteOverlay) Update(msg pulse.Msg, ctx pulse.FrameContext) (pulse.Cmd, bool) {
+	k, ok := msg.(pulse.KeyMsg)
+	if !ok {
+		return nil, false
+	}
+	switch k.String() {
+	case "esc":
+		if p.onClose != nil {
+			p.onClose()
+		}
+		return nil, true
+	case "enter":
+		item, has := p.list.Selected()
+		if p.onClose != nil {
+			p.onClose()
+		}
+		if has && p.onSelect != nil {
+			return p.onSelect(item), true
+		}
+		return nil, true
+	default:
+		cmd := p.list.Update(msg, ctx)
+		return cmd, true
+	}
+}
+
+func (p *paletteOverlay) Render(ctx pulse.FrameContext, buf *gfx.Buffer) {
+	if buf == nil {
+		return
+	}
+	layer := p.Layer(ctx, buf.Width, buf.Height, 50)
+	var comp gfx.Compositor
+	comp.Add(layer)
+	comp.Compose(buf)
+}
+
+func (p *paletteOverlay) Layer(ctx pulse.FrameContext, canvasW, canvasH, z int) gfx.Layer {
+	return p.modal.Layer(ctx, canvasW, canvasH, z, func(ctx pulse.FrameContext, inner gfx.SubView) {
+		bodyBuf := gfx.NewBuffer(inner.Width, inner.Height)
+		p.list.Render(ctx, bodyBuf)
+		for y := 0; y < inner.Height; y++ {
+			for x := 0; x < inner.Width; x++ {
+				c := bodyBuf.At(x, y)
+				if c.Width == 0 {
+					continue
+				}
+				inner.Set(x, y, c.Rune, c.Style)
+			}
+		}
+	})
+}
+
+// DemoModel is a Perrin-inspired agent harness slice built on Pulse.
+type DemoModel struct {
+	registry    *theme.Registry
+	themeIdx    int
+	sidebarOpen bool
+
+	overlays *pulse.OverlayStack
+	router   *pulse.FocusRouter
+
+	viewport  *widget.Viewport[transcriptKey]
+	diffView  *widget.DiffView
+	statusBar *widget.StatusBar
+	toast     *widget.Toast
+	coalescer cache.Coalescer
+
+	// Streaming state.
+	streaming     bool
+	streamStep    time.Duration
+	streamText    string
+	streamCh      <-chan string
+	streamCtx     context.Context
+	streamCancel  context.CancelFunc
+	streamVersion int
+	streamRuns    int
+	lastDecision  widget.ApprovalDecision
+}
+
+// DemoOption configures a DemoModel.
+type DemoOption func(*DemoModel)
+
+// WithStreamDelay overrides the per-token delay for simulated streaming (useful in tests).
+func WithStreamDelay(d time.Duration) DemoOption {
+	return func(m *DemoModel) {
+		m.streamStep = d
+	}
+}
+
+// NewDemoModel constructs a fresh DemoModel with zero package-level mutable state.
+func NewDemoModel(opts ...DemoOption) *DemoModel {
+	m := &DemoModel{
+		registry:    theme.NewRegistry(),
+		themeIdx:    0,
+		sidebarOpen: true,
+		overlays:    pulse.NewOverlayStack(),
+		viewport:    widget.NewViewport[transcriptKey](),
+		diffView:    widget.NewDiffView(sampleDiff),
+		statusBar:   widget.NewStatusBar("Idle", "pulse-agent", "Pulse"),
+		toast:       widget.NewToast(),
+		streamStep:  90 * time.Millisecond,
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(m)
+		}
+	}
+
+	m.viewport.SetGroupRenderer(func(ctx pulse.FrameContext, groupID string, items []widget.ViewportItem[transcriptKey], width int) *gfx.Buffer {
+		tok := ctx.Theme.Tokens
+		buf := gfx.NewBuffer(width, 1)
+		st := ctx.Style(tok.Info, tok.BgSubtle).Bold()
+		buf.FillRect(0, 0, width, 1, ' ', st)
+		label := fmt.Sprintf(" ▸ Exploration (%d tool steps collapsed) — press Space to expand", len(items))
+		buf.WriteString(0, 0, widget.TruncateToWidth(label, width), st)
+		return buf
+	})
+
+	m.router = pulse.NewFocusRouter(m.overlays)
+	m.router.RegisterInvariant("ctrl+c", func(_ pulse.KeyMsg, _ pulse.FrameContext) (pulse.Cmd, bool) {
+		m.stopStream()
+		return pulse.Quit(), true
+	})
+	m.router.RegisterGlobal("ctrl+b", func(_ pulse.KeyMsg, ctx pulse.FrameContext) (pulse.Cmd, bool) {
+		m.sidebarOpen = !m.sidebarOpen
+		state := "shown"
+		if !m.sidebarOpen {
+			state = "hidden"
+		}
+		m.toast.Show(widget.ToastInfo, "Sidebar "+state, ctx.Now, 3*time.Second)
+		return nil, true
+	})
+	m.router.RegisterGlobal("ctrl+p", func(_ pulse.KeyMsg, _ pulse.FrameContext) (pulse.Cmd, bool) {
+		m.openPalette()
+		return nil, true
+	})
+	m.router.RegisterGlobal("ctrl+k", func(_ pulse.KeyMsg, _ pulse.FrameContext) (pulse.Cmd, bool) {
+		m.openPalette()
+		return nil, true
+	})
+	m.router.RegisterGlobal("ctrl+t", func(_ pulse.KeyMsg, ctx pulse.FrameContext) (pulse.Cmd, bool) {
+		return m.cycleTheme(ctx), true
+	})
+	m.router.RegisterGlobal("ctrl+a", func(_ pulse.KeyMsg, ctx pulse.FrameContext) (pulse.Cmd, bool) {
+		m.openApproval(ctx.Now)
+		return nil, true
+	})
+	m.router.RegisterGlobal("ctrl+s", func(_ pulse.KeyMsg, ctx pulse.FrameContext) (pulse.Cmd, bool) {
+		return m.startStream(ctx), true
+	})
+	m.router.RegisterPane(paneTranscript, func(msg pulse.KeyMsg, ctx pulse.FrameContext) (pulse.Cmd, bool) {
+		switch msg.String() {
+		case "space":
+			collapsed := m.viewport.ToggleGroup(groupExplore)
+			if collapsed {
+				m.toast.Show(widget.ToastInfo, "Collapsed exploration group", ctx.Now, 2*time.Second)
+			} else {
+				m.toast.Show(widget.ToastInfo, "Expanded exploration group", ctx.Now, 2*time.Second)
+			}
+			return nil, true
+		default:
+			cmd := m.viewport.Update(msg, ctx)
+			return cmd, true
+		}
+	})
+
+	m.rebuildItems()
+	return m
+}
+
+func (m *DemoModel) Init() pulse.Cmd {
+	return nil
+}
+
+func (m *DemoModel) Update(msg pulse.Msg, ctx pulse.FrameContext) (pulse.Model, pulse.Cmd) {
+	switch ev := msg.(type) {
+	case pulse.KeyMsg:
+		cmd, _ := m.router.Route(ev, ctx)
+		m.toast.Tick(ctx.Now)
+		return m, cmd
+
+	case pulse.MouseMsg:
+		if m.overlays.Empty() {
+			return m, m.viewport.Update(ev, ctx)
+		}
+		return m, nil
+
+	case pulse.TickMsg:
+		m.toast.Tick(ctx.Now)
+		m.statusBar.Update(ev, ctx)
+		m.coalescer.Flush(m.rebuildItems)
+		return m, nil
+
+	case pulse.ThemeChangedMsg:
+		m.syncThemeIndex(ev.Theme.Name)
+		m.toast.Show(widget.ToastOK, "Theme: "+ev.Theme.Label, ctx.Now, 3*time.Second)
+		return m, nil
+
+	case commandActionMsg:
+		return m, m.runCommand(ev.ID, ctx)
+
+	case approvalResolvedMsg:
+		m.lastDecision = ev.Decision
+		m.overlays.PopID(overlayApprove)
+		switch ev.Decision {
+		case widget.DecisionApprove:
+			m.toast.Show(widget.ToastOK, "Approved command once", ctx.Now, 3*time.Second)
+		case widget.DecisionApproveAlways:
+			m.toast.Show(widget.ToastWarning, "Approved command always", ctx.Now, 3*time.Second)
+		default:
+			m.toast.Show(widget.ToastInfo, "Denied command (safe default)", ctx.Now, 3*time.Second)
+		}
+		return m, nil
+
+	case pulse.StreamMsg[string]:
+		if !m.streaming {
+			return m, nil
+		}
+		if ev.Value != "" {
+			m.streamText += ev.Value
+			m.coalescer.MarkDirty()
+			m.coalescer.Flush(m.rebuildItems)
+		}
+		if ev.Closed {
+			m.stopStream()
+			m.statusBar.Working = false
+			m.statusBar.Status = "Idle"
+			m.toast.Show(widget.ToastOK, "Stream complete", ctx.Now, 3*time.Second)
+			return m, nil
+		}
+		return m, pulse.Stream(m.streamCtx, m.streamCh)
+	}
+
+	return m, nil
+}
+
+func (m *DemoModel) View(ctx pulse.FrameContext) pulse.View {
+	w := max(ctx.Width, 1)
+	h := max(ctx.Height, 1)
+	tok := ctx.Theme.Tokens
+
+	root := gfx.NewBuffer(w, h)
+	root.Clear(ctx.Style(tok.FgBase, tok.BgBase))
+
+	rows := layout.SplitCol(layout.Rect{W: w, H: h}, 0,
+		layout.Fixed(1),
+		layout.Flex(1),
+		layout.Fixed(1),
+	)
+	headerRect := rows[0]
+	bodyRect := rows[1]
+	statusRect := rows[2]
+
+	// 1. Header bar.
+	m.renderHeader(ctx, root, headerRect)
+
+	// 2. Responsive body: wide shows 32-col sidebar when open; compact (<120x30) hides sidebar.
+	showSidebar := !ctx.Compact && m.sidebarOpen && bodyRect.W >= 48
+	if showSidebar {
+		cols := layout.SplitRow(bodyRect, 1, layout.Flex(1), layout.Fixed(32))
+		m.renderTranscript(ctx, root, cols[0])
+		// Vertical separator.
+		sepX := cols[0].X + cols[0].W
+		for y := bodyRect.Y; y < bodyRect.Y+bodyRect.H; y++ {
+			root.Set(sepX, y, '│', ctx.Style(tok.Separator, tok.BgBase))
+		}
+		m.renderSidebar(ctx, root, cols[1])
+	} else {
+		m.renderTranscript(ctx, root, bodyRect)
+	}
+
+	// 3. Status bar.
+	m.statusBar.Metrics = fmt.Sprintf("%dx%d | theme:%s(e%d) | layout:e%d",
+		w, h, ctx.Theme.Name, ctx.ThemeEpoch, ctx.LayoutEpoch)
+	if statusRect.H > 0 {
+		sbBuf := gfx.NewBuffer(statusRect.W, statusRect.H)
+		m.statusBar.Render(ctx, sbBuf)
+		blitBuffer(root, sbBuf, statusRect.X, statusRect.Y)
+	}
+
+	// 4. Overlay & toast layers.
+	var layers []gfx.Layer
+	for i, ov := range m.overlays.All() {
+		z := 10 + i*10
+		switch o := ov.(type) {
+		case *paletteOverlay:
+			layers = append(layers, o.Layer(ctx, w, h, z))
+		case *widget.ApprovalModal:
+			layers = append(layers, o.Layer(ctx, w, h, z+100))
+		default:
+			ovBuf := gfx.NewBuffer(w, h)
+			ov.Render(ctx, ovBuf)
+			layers = append(layers, gfx.Layer{Buf: ovBuf, X: 0, Y: 0, Z: z})
+		}
+	}
+
+	if m.toast.Active() && h >= 3 && w >= 12 {
+		tw := min(w-4, gfx.StringWidth(m.toast.Text())+10)
+		toastBuf := gfx.NewBuffer(tw, 1)
+		m.toast.Render(ctx, toastBuf)
+		layers = append(layers, gfx.Layer{
+			Buf: toastBuf,
+			X:   max(0, w-tw-1),
+			Y:   1,
+			Z:   200,
+		})
+	}
+
+	return pulse.View{
+		Root:           root,
+		Layers:         layers,
+		AltScreen:      true,
+		MouseMode:      term.MouseClick,
+		BracketedPaste: true,
+		CursorVisible:  false,
+		Background:     tok.BgBase,
+		LiveClock:      m.streaming,
+	}
+}
+
+func (m *DemoModel) renderHeader(ctx pulse.FrameContext, root *gfx.Buffer, r layout.Rect) {
+	if r.Empty() {
+		return
+	}
+	tok := ctx.Theme.Tokens
+	bg := tok.BgElevated
+	root.FillRect(r.X, r.Y, r.W, r.H, ' ', ctx.Style(tok.FgBase, bg))
+
+	title := " PULSE HARNESS "
+	titleSt := ctx.Style(tok.OnPrimary, tok.Primary).Bold()
+	x := r.X
+	x += root.WriteString(x, r.Y, title, titleSt)
+
+	mode := "WIDE"
+	if ctx.Compact {
+		mode = "COMPACT"
+	}
+	meta := fmt.Sprintf("  [%s]  Ctrl+P Palette · Ctrl+A Approve · Ctrl+S Stream · Ctrl+T Theme · Ctrl+B Sidebar · Space Group", mode)
+	root.WriteString(x, r.Y, widget.TruncateToWidth(meta, max(0, r.X+r.W-x)), ctx.Style(tok.FgSubtle, bg))
+}
+
+func (m *DemoModel) renderTranscript(ctx pulse.FrameContext, root *gfx.Buffer, r layout.Rect) {
+	if r.Empty() {
+		return
+	}
+	vpBuf := gfx.NewBuffer(r.W, r.H)
+	m.viewport.Render(ctx, vpBuf)
+	blitBuffer(root, vpBuf, r.X, r.Y)
+}
+
+func (m *DemoModel) renderSidebar(ctx pulse.FrameContext, root *gfx.Buffer, r layout.Rect) {
+	if r.Empty() {
+		return
+	}
+	tok := ctx.Theme.Tokens
+	bg := tok.BgSubtle
+	root.FillRect(r.X, r.Y, r.W, r.H, ' ', ctx.Style(tok.FgBase, bg))
+	sv := root.Sub(r.X, r.Y, r.W, r.H)
+
+	hdrSt := ctx.Style(tok.Primary, bg).Bold()
+	keySt := ctx.Style(tok.Accent, bg).Bold()
+	valSt := ctx.Style(tok.FgBase, bg)
+	dimSt := ctx.Style(tok.FgMuted, bg)
+
+	y := 0
+	sv.WriteString(1, y, "SESSION SIDEBAR", hdrSt)
+	y += 2
+
+	lines := []struct{ k, v string }{
+		{"Theme:", fmt.Sprintf("%s (e%d)", ctx.Theme.Name, ctx.ThemeEpoch)},
+		{"Layout:", fmt.Sprintf("wide (e%d)", ctx.LayoutEpoch)},
+		{"Cache:", fmt.Sprintf("%d renders", m.viewport.Renders())},
+		{"Stream:", map[bool]string{true: "active (20fps)", false: "idle (0 ticks)"}[m.streaming]},
+		{"Group:", map[bool]string{true: "collapsed", false: "expanded"}[m.viewport.IsCollapsed(groupExplore)]},
+	}
+	for _, ln := range lines {
+		if y >= r.H {
+			break
+		}
+		sv.WriteString(1, y, ln.k, keySt)
+		sv.WriteString(9, y, widget.TruncateToWidth(ln.v, max(0, r.W-10)), valSt)
+		y++
+	}
+
+	y++
+	if y < r.H {
+		sv.WriteString(1, y, "SHORTCUTS", hdrSt)
+		y++
+	}
+	hints := []string{
+		"Ctrl+P  Command Palette",
+		"Ctrl+A  Approval Modal",
+		"Ctrl+S  Simulate Stream",
+		"Ctrl+T  Cycle Theme",
+		"Ctrl+B  Toggle Sidebar",
+		"Space   Toggle Group",
+		"Ctrl+C  Quit",
+	}
+	for _, h := range hints {
+		if y >= r.H {
+			break
+		}
+		sv.WriteString(1, y, widget.TruncateToWidth(h, max(0, r.W-2)), dimSt)
+		y++
+	}
+}
+
+func (m *DemoModel) openPalette() {
+	if m.overlays.Has(overlayPalette) {
+		m.overlays.PopID(overlayPalette)
+		return
+	}
+	p := newPaletteOverlay(
+		func(item widget.ListItem) pulse.Cmd {
+			id := item.ID
+			return func() pulse.Msg { return commandActionMsg{ID: id} }
+		},
+		func() {
+			m.overlays.PopID(overlayPalette)
+		},
+	)
+	m.overlays.Push(p)
+}
+
+func (m *DemoModel) openApproval(now time.Time) {
+	modal := widget.NewApprovalModal(
+		overlayApprove,
+		"Approve Destructive Action",
+		"Command: rm -rf ./build-cache\nThis action clears cached build artifacts.\nPress y (approve), a (always), or n/esc (deny).",
+		now,
+	)
+	modal.OnDecision = func(d widget.ApprovalDecision) pulse.Cmd {
+		return func() pulse.Msg { return approvalResolvedMsg{Decision: d} }
+	}
+	m.overlays.Push(modal)
+}
+
+func (m *DemoModel) cycleTheme(ctx pulse.FrameContext) pulse.Cmd {
+	m.syncThemeIndex(ctx.Theme.Name)
+	nextIdx := (m.themeIdx + 1) % len(themeOrder)
+	nextName := themeOrder[nextIdx]
+	nextTheme, ok := m.registry.Get(nextName)
+	if !ok {
+		nextTheme = theme.Midnight()
+	}
+	m.themeIdx = nextIdx
+	return func() pulse.Msg {
+		return pulse.ThemeChangedMsg{Theme: nextTheme}
+	}
+}
+
+func (m *DemoModel) syncThemeIndex(name string) {
+	for i, n := range themeOrder {
+		if n == name {
+			m.themeIdx = i
+			return
+		}
+	}
+}
+
+func (m *DemoModel) startStream(ctx pulse.FrameContext) pulse.Cmd {
+	m.stopStream()
+	m.streaming = true
+	m.streamRuns++
+	m.streamVersion++
+	m.streamText = ""
+	m.statusBar.Working = true
+	m.statusBar.Status = "Streaming"
+	m.statusBar.WorkingLabel = "Streaming tokens"
+	m.statusBar.WorkingSince = ctx.Now
+
+	streamCtx, cancel := context.WithCancel(context.Background())
+	m.streamCtx = streamCtx
+	m.streamCancel = cancel
+	ch := make(chan string, len(sampleStreamTokens))
+	m.streamCh = ch
+	delay := m.streamStep
+
+	go func() {
+		defer close(ch)
+		for _, tok := range sampleStreamTokens {
+			if delay > 0 {
+				t := time.NewTimer(delay)
+				select {
+				case <-streamCtx.Done():
+					t.Stop()
+					return
+				case <-t.C:
+				}
+			}
+			select {
+			case <-streamCtx.Done():
+				return
+			case ch <- tok:
+			}
+		}
+	}()
+
+	m.rebuildItems()
+	m.toast.Show(widget.ToastInfo, "Streaming started", ctx.Now, 2*time.Second)
+	return pulse.Stream(streamCtx, ch)
+}
+
+func (m *DemoModel) stopStream() {
+	if m.streamCancel != nil {
+		m.streamCancel()
+		m.streamCancel = nil
+	}
+	m.streamCtx = nil
+	m.streaming = false
+	m.streamCh = nil
+}
+
+func (m *DemoModel) runCommand(id string, ctx pulse.FrameContext) pulse.Cmd {
+	switch id {
+	case "toggle-sidebar":
+		m.sidebarOpen = !m.sidebarOpen
+		return nil
+	case "switch-theme":
+		return m.cycleTheme(ctx)
+	case "simulate-stream":
+		return m.startStream(ctx)
+	case "trigger-approval":
+		m.openApproval(ctx.Now)
+		return nil
+	case "quit":
+		m.stopStream()
+		return pulse.Quit()
+	default:
+		return nil
+	}
+}
+
+func (m *DemoModel) rebuildItems() {
+	diffView := m.diffView
+	streamText := m.streamText
+	streaming := m.streaming
+
+	items := []widget.ViewportItem[transcriptKey]{
+		{
+			Key: transcriptKey{ID: "prompt", Version: 1},
+			Render: func(ctx pulse.FrameContext, width int) *gfx.Buffer {
+				tok := ctx.Theme.Tokens
+				lines := widget.WrapText("User: Audit Pulse's diff renderer, verify zero allocations, and show the patch.", max(1, width-2))
+				buf := gfx.NewBuffer(width, len(lines)+2)
+				buf.Clear(ctx.Style(tok.FgBase, tok.BgBase))
+				buf.WriteString(1, 0, "PROMPT", ctx.Style(tok.Primary, tok.BgBase).Bold())
+				for i, ln := range lines {
+					buf.WriteString(1, i+1, ln, ctx.Style(tok.FgBase, tok.BgBase))
+				}
+				return buf
+			},
+		},
+		{
+			Key:     transcriptKey{ID: "tool-1", Version: 1},
+			GroupID: groupExplore,
+			Render: func(ctx pulse.FrameContext, width int) *gfx.Buffer {
+				return renderToolRow(ctx, width, "▾ [read_file] gfx/diff.go (268 lines)")
+			},
+		},
+		{
+			Key:     transcriptKey{ID: "tool-2", Version: 1},
+			GroupID: groupExplore,
+			Render: func(ctx pulse.FrameContext, width int) *gfx.Buffer {
+				return renderToolRow(ctx, width, "  [grep]      FocusRouter & OverlayStack invariants")
+			},
+		},
+		{
+			Key:     transcriptKey{ID: "tool-3", Version: 1},
+			GroupID: groupExplore,
+			Render: func(ctx pulse.FrameContext, width int) *gfx.Buffer {
+				return renderToolRow(ctx, width, "  [test]      go test -race -bench=. ./gfx/... -> 0 allocs/op")
+			},
+		},
+		{
+			Key: transcriptKey{ID: "diff-card", Version: 1},
+			Render: func(ctx pulse.FrameContext, width int) *gfx.Buffer {
+				tok := ctx.Theme.Tokens
+				h := diffView.Height() + 2
+				buf := gfx.NewBuffer(width, h)
+				buf.Clear(ctx.Style(tok.FgBase, tok.BgBase))
+				buf.WriteString(1, 0, "DIFF PREVIEW (gfx/diff.go)", ctx.Style(tok.Accent, tok.BgBase).Bold())
+				dBuf := gfx.NewBuffer(max(1, width-2), diffView.Height())
+				diffView.Render(ctx, dBuf)
+				blitBuffer(buf, dBuf, 1, 1)
+				return buf
+			},
+		},
+	}
+
+	if streamText != "" || streaming {
+		display := streamText
+		if display == "" {
+			display = "Waiting for tokens..."
+		}
+		items = append(items, widget.ViewportItem[transcriptKey]{
+			Key: transcriptKey{ID: "stream", Version: m.streamVersion, TextLen: len(streamText)},
+			Render: func(ctx pulse.FrameContext, width int) *gfx.Buffer {
+				tok := ctx.Theme.Tokens
+				lines := widget.WrapText(display, max(1, width-2))
+				buf := gfx.NewBuffer(width, len(lines)+2)
+				buf.Clear(ctx.Style(tok.FgBase, tok.BgBase))
+				hdr := "ASSISTANT RESPONSE"
+				if streaming {
+					hdr = "ASSISTANT (STREAMING)"
+				}
+				buf.WriteString(1, 0, hdr, ctx.Style(tok.Success, tok.BgBase).Bold())
+				for i, ln := range lines {
+					buf.WriteString(1, i+1, ln, ctx.Style(tok.FgBase, tok.BgBase))
+				}
+				return buf
+			},
+		})
+	}
+
+	m.viewport.SetItems(items)
+}
+
+func renderToolRow(ctx pulse.FrameContext, width int, text string) *gfx.Buffer {
+	tok := ctx.Theme.Tokens
+	buf := gfx.NewBuffer(width, 1)
+	st := ctx.Style(tok.FgSubtle, tok.BgSubtle)
+	buf.FillRect(0, 0, width, 1, ' ', st)
+	buf.WriteString(1, 0, widget.TruncateToWidth(text, max(0, width-2)), st)
+	return buf
+}
+
+func blitBuffer(dst, src *gfx.Buffer, x, y int) {
+	if dst == nil || src == nil {
+		return
+	}
+	var comp gfx.Compositor
+	comp.Add(gfx.Layer{Buf: src, X: x, Y: y, Z: 0})
+	comp.Compose(dst)
+}
+
+func main() {
+	model := NewDemoModel()
+	p := pulse.NewProgram(model)
+	if err := p.Run(context.Background()); err != nil {
+		fmt.Fprintf(os.Stderr, "pulse demo error: %v\n", err)
+		log.Fatal(err)
+	}
+}
