@@ -108,8 +108,8 @@ func TestBuiltinThemesCompleteAndHighContrast(t *testing.T) {
 	t.Parallel()
 
 	themes := BuiltinThemes()
-	if len(themes) != 5 {
-		t.Fatalf("len(BuiltinThemes()) = %d, want 5", len(themes))
+	if len(themes) != 3 {
+		t.Fatalf("len(BuiltinThemes()) = %d, want 3", len(themes))
 	}
 
 	for _, th := range themes {
@@ -140,30 +140,8 @@ func TestBuiltinThemesCompleteAndHighContrast(t *testing.T) {
 	if !Dawn().Light {
 		t.Fatal("dawn must have Light=true")
 	}
-	if Midnight().Light || OLEDMono().Light || Halo().Light || Sumi().Light {
-		t.Fatal("midnight, oled-mono, halo, and sumi must have Light=false")
-	}
-
-	// Verify exact Winmarchy Halo & Sumi anchor tokens.
-	halo := Halo()
-	if halo.Name != "halo" || halo.Label != "Winmarchy Halo" ||
-		halo.Tokens.BgBase != MustHex("#090a0d") ||
-		halo.Tokens.BgSurface != MustHex("#1f2b3d") ||
-		halo.Tokens.Primary != MustHex("#9cc5f8") ||
-		halo.Tokens.Accent != MustHex("#7ec4cf") {
-		t.Fatalf("Halo() tokens mismatch: %+v", halo)
-	}
-
-	sumi := Sumi()
-	if sumi.Name != "sumi" || sumi.Label != "Sumi Ink" ||
-		sumi.Tokens.BgBase != MustHex("#020202") ||
-		sumi.Tokens.BgSurface != MustHex("#2b3030") ||
-		sumi.Tokens.Primary != MustHex("#a1cebc") ||
-		sumi.Tokens.Error != MustHex("#fef9ea") {
-		t.Fatalf("Sumi() tokens mismatch: %+v", sumi)
-	}
-	if ink := BadgeInk(sumi.Overrides.BadgeDarkInk, sumi.Overrides.BadgeLightInk, sumi.Tokens.Error); ink != sumi.Overrides.BadgeDarkInk {
-		t.Fatalf("Sumi BadgeInk on bright Error = %v, want dark ink %v", ink, sumi.Overrides.BadgeDarkInk)
+	if Midnight().Light || OLEDMono().Light {
+		t.Fatal("midnight and oled-mono must have Light=false")
 	}
 }
 
@@ -260,19 +238,11 @@ func TestRegistryIsolationAndConcurrency(t *testing.T) {
 	r2 := NewRegistry()
 
 	list := r1.List()
-	if len(list) != 5 ||
+	if len(list) != 3 ||
 		list[0].Name != "midnight" ||
 		list[1].Name != "oled-mono" ||
-		list[2].Name != "dawn" ||
-		list[3].Name != "halo" ||
-		list[4].Name != "sumi" {
+		list[2].Name != "dawn" {
 		t.Fatalf("unexpected default registry list: %+v", list)
-	}
-	if got, ok := r1.Get("halo"); !ok || got.Label != "Winmarchy Halo" {
-		t.Fatalf("Get(halo) = (%+v, %v)", got, ok)
-	}
-	if got, ok := r1.Get("sumi"); !ok || got.Label != "Sumi Ink" {
-		t.Fatalf("Get(sumi) = (%+v, %v)", got, ok)
 	}
 
 	// Case-insensitive lookup.

@@ -90,9 +90,9 @@ func TestCenterRect(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
-		name                         string
-		cw, ch, mw, mh               int
-		wantX, wantY, wantW, wantH   int
+		name                       string
+		cw, ch, mw, mh             int
+		wantX, wantY, wantW, wantH int
 	}{
 		{"normal_even", 80, 24, 40, 10, 20, 7, 40, 10},
 		{"normal_odd", 81, 25, 40, 10, 20, 7, 40, 10},

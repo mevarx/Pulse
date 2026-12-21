@@ -6,7 +6,7 @@ This guide documents the architecture, non-negotiable invariants, exact API cont
 
 ## 1. Project Overview & Philosophy
 
-**Pulse** is a clean-room Go TUI framework inspired by Bubble Tea v2 and distilled from production AI agent harnesses (**Perrin** and **Skinner**), combined with **Winmarchy**-inspired terminal Liquid Glass materiality.
+**Pulse** is a clean-room Go TUI framework inspired by Bubble Tea v2 and distilled from production AI agent harnesses (**Perrin** and **Skinner**), combined with terminal Liquid Glass materiality.
 
 Core principles:
 
@@ -71,7 +71,7 @@ Any PR or agent edit **must** preserve all of the following invariants:
 | `clock` | `./clock/` | stdlib only | 20 FPS `Controller` (epoch/seq validation, no-idle-tick, 2s lost-tick recovery), pure clock math (`TickIndex`/`Frame`/`TickDelay`), visual effects (`ShimmerRuns`, `ScrambleRow`, `Ellipsis`, `AdvanceReveal`), Fluent cubic-bezier `Curve` & `Transition`. |
 | `cache` | `./cache/` | stdlib only | Generic value-keyed `BlockCache[K comparable, V any]` with independent `Groups` map, `Reset(width)` vs `Invalidate()`, and `Coalescer` dirty-flag batching. |
 | `layout` | `./layout/` | stdlib only | Integer `Rect` (`Empty`/`Inset`/`Contains`), responsive `Breakpoint` (`DefaultBreakpoint = {120, 30}`) + `EpochTracker`, exact integer water-filling `SplitRow`/`SplitCol` (`Spec`: `Fixed`/`Flex`/`Min`/`Max`). |
-| `theme` | `./theme/` | stdlib only | Immutable `Theme` value (28 semantic `Tokens` + `Overrides`/`SyntaxColors`), `Color{R, G, B uint8, Set bool}` (distinguishes `#000000` from unset), WCAG `ContrastRatio`/`BadgeInk`, `ParseJSONOverride`, thread-safe non-global `Registry`, 5 built-in themes. |
+| `theme` | `./theme/` | stdlib only | Immutable `Theme` value (28 semantic `Tokens` + `Overrides`/`SyntaxColors`), `Color{R, G, B uint8, Set bool}` (distinguishes `#000000` from unset), WCAG `ContrastRatio`/`BadgeInk`, `ParseJSONOverride`, thread-safe non-global `Registry`, 3 built-in themes. |
 | `widget` | `./widget/` | internal + stdlib | Starter & harness components: `Text` (`TruncateToWidth`/`WrapText`), `Spinner`/`StatusBar`, sequence-stamped `Toast`, `TextInput`, multiline `TextArea`, `FilterList`, `Table`, collapsible `Tree`, cached syntax-highlighted `Markdown`, cached `Viewport[K]`, `Modal`/`ApprovalModal` (Liquid Glass + `PriorityPreempt` + `InputGrace`), two-band `DiffView`. |
 | `testkit` | `./testkit/` | internal + stdlib | Headless `Harness` with virtual `gfx.Buffer`, fake clock `Advance(d)`, `Send`/`SendKey`/`PressKey`/`Type`/`Paste`/`Resize`/`SetTheme`, `DrainCmds`, ANSI diff capture, `AssertContains`/`AssertNotContains`. |
 | `main` | `./examples/demo/` | internal + stdlib | Runnable Perrin-inspired showcase (`go run ./examples/demo`) demonstrating responsive layout, cached transcript + collapsible group, syntax-highlighted `Markdown`, two-band `DiffView`, workspace `Tree`, multiline `TextArea` composer, `HitMap` click-to-focus, streaming, `Ctrl+P` palette, `Ctrl+A` approval preemption, `Ctrl+T` theme cycling, `Ctrl+G` material cycling, and `Ctrl+Y` OSC 52 copy. |
@@ -116,7 +116,7 @@ Any PR or agent edit **must** preserve all of the following invariants:
   - `Accept(t Tick) bool`: rejects stale `Epoch`, stale `Seq`, or duplicate deliveries; clears `Armed` and updates `LastTickAt`.
   - `BumpEpoch()`: invalidates all in-flight ticks from earlier states/turns.
 - Pure math & motion: `NormalizeInterval`, `TickIndex`, `Frame`, `TickDelay`, `ShimmerTier`/`ShimmerRuns`, `ScrambleBirthStep`/`ScrambleRow` (10 pre-rendered const frames, `.` birth glyph, static frame-0 fallback), `Ellipsis` (width-3 padded when `hasSuffix`), `RevealStep` (`max(3, (backlog+7)/8)`), `AdvanceReveal`, `RevealPrefix`.
-- Fluent cubic-bezier easing (`clock/easing.go`): `Curve` (`CubicBezier(x1, y1, x2, y2)`, 0-alloc `Eval(t)` clamped `[0, 1]`), Winmarchy presets `FluentOut = (0.16, 1.0, 0.3, 1.0)`, `FluentInOut = (0.4, 0.0, 0.2, 1.0)`, `FluentSnap = (0.22, 1.0, 0.36, 1.0)`, and `Transition` (`Start`, `Value`, `Done` — snaps immediately to `1.0` / `true` when `!animated`).
+- Fluent cubic-bezier easing (`clock/easing.go`): `Curve` (`CubicBezier(x1, y1, x2, y2)`, 0-alloc `Eval(t)` clamped `[0, 1]`), Fluent presets `FluentOut = (0.16, 1.0, 0.3, 1.0)`, `FluentInOut = (0.4, 0.0, 0.2, 1.0)`, `FluentSnap = (0.22, 1.0, 0.36, 1.0)`, and `Transition` (`Start`, `Value`, `Done` — snaps immediately to `1.0` / `true` when `!animated`).
 
 ### `cache.BlockCache` & `cache.Coalescer` (`cache/block.go`, `cache/coalescer.go`)
 - `BlockCache[K comparable, V any]` (zero value ready):
@@ -129,18 +129,18 @@ Any PR or agent edit **must** preserve all of the following invariants:
 - **Wide-rune safety** (`gfx/buffer.go`): `Cell{Rune, Width, Style}` uses `Width == 0` for the trailing continuation cell of a width-2 CJK/emoji rune. Overwriting either half automatically clears its orphan partner half. `SubView` (`buf.Sub(x, y, w, h)`) strictly clips all draws and wide runes.
 - **Minimal Diff** (`gfx/diff.go`): `Diff(prev, curr, dst, DiffOpts{SyncOutput, TrueColor, NoColor})` skips unchanged cells and continuation cells, elides redundant CUP/SGR codes, emits 0 bytes on no-op frames, and wraps non-empty updates in `\x1b[?2026h`…`\x1b[?2026l` when `SyncOutput` is true.
 - **Liquid Glass Materiality** (`gfx/glass.go`, `gfx/compositor.go`):
-  - 4 materials (`gfx.Material`): `MaterialSolid`, `MaterialClear`, `MaterialBlurred`, `MaterialGlass` (`DefaultGlassOpts(mat, tint, accent, dark)` — tuned separately for dark themes `Halo`/`Sumi`/`Midnight` and light theme `Dawn` with airy frost tint, softer `0.22` shadow, and crisp hairline + bright TL specular glint).
+  - 4 materials (`gfx.Material`): `MaterialSolid`, `MaterialClear`, `MaterialBlurred`, `MaterialGlass` (`DefaultGlassOpts(mat, tint, accent, dark)` — tuned separately for dark themes `Midnight`/`OLEDMono` and light theme `Dawn` with airy frost tint, softer `0.22` shadow, and crisp hairline + bright TL specular glint).
   - `ApplyShadow`: soft 2-col right + 1-row bottom multiplicative darkening preserving underlying runes.
   - `ApplyGlassRect`: luminance-adaptive CIELAB tinting, vibrancy lift (`1.30`), top-to-bottom vertical sheen, deterministic triangular monochrome frost grain, and softened backdrop glyphs.
-  - `DrawGlassBorder`: Winmarchy/Tahoe optical border physics (`L = normalize(-0.55, -0.83)` dot outward normal + Tahoe TL/BR > TR/BL diagonal corner-light + `AccentColor` bezel prism).
+  - `DrawGlassBorder`: directional corner-light optical border physics (`L = normalize(-0.55, -0.83)` dot outward normal + TL/BR > TR/BL diagonal corner-light + `AccentColor` bezel prism).
   - **`Layer.Glass` & `blitOverGlass` transparency rule**: When `Layer.Glass != nil`, `Compositor.Compose` runs `ApplyShadow` → `ApplyGlassRect` → `DrawGlassBorder` → `blitOverGlass`. Cells matching `cell.Rune == 0 || (cell.Rune == ' ' && cell.Style.IsZero())` are **transparent** (letting frosted backdrop and border shine through). Styled cells with `Bg.Kind == ColorNone` (including spaces inside multi-word styled strings) overwrite underlying runes cleanly and inherit the frosted glass `Bg` per cell.
 
-### `theme.Theme` & `theme.Registry` (`theme/theme.go`, `theme/builtin.go`, `theme/winmarchy.go`)
+### `theme.Theme` & `theme.Registry` (`theme/theme.go`, `theme/builtin.go`)
 - `theme.Color{R, G, B uint8, Set bool}` implements `image/color.Color` and distinguishes pure black (`#000000`, `Set: true`) from unset zero values (`Set: false`). Convert to `gfx.Color` via `FrameContext.Color(c)` (which also honors `Caps.NoColor`).
 - `Tokens` defines 28 semantic roles validated by `Theme.MissingTokens()`. `Overrides` + `SyntaxColors` hold derived/overridable component tokens resolved by `Theme.Resolve()`.
 - `BadgeInk(darkInk, lightInk, fill)` picks the higher WCAG 2.1 `ContrastRatio`.
 - `ParseJSONOverride(base, data)` overlays partial JSON definitions onto `base` and bumps `Epoch` by 1.
-- 5 complete built-in themes (zero missing tokens, verified WCAG contrast) registered in `NewRegistry()`: `Midnight()` (`"midnight"`), `OLEDMono()` (`"oled-mono"`), `Dawn()` (`"dawn"`, `Light: true`), `Halo()` (`"halo"`, `"Winmarchy Halo"`), and `Sumi()` (`"sumi"`, `"Sumi Ink"`).
+- 3 complete built-in themes (zero missing tokens, verified WCAG contrast) registered in `NewRegistry()`: `Midnight()` (`"midnight"`), `OLEDMono()` (`"oled-mono"`), and `Dawn()` (`"dawn"`, `Light: true`).
 
 ---
 
@@ -193,7 +193,7 @@ func (a *App) View(ctx pulse.FrameContext) pulse.View {
 }
 
 func main() {
-	prog := pulse.NewProgram(&App{}, pulse.WithTheme(theme.Halo()))
+	prog := pulse.NewProgram(&App{}, pulse.WithTheme(theme.Midnight()))
 	if err := prog.Run(context.Background()); err != nil {
 		log.Fatal(err)
 	}
@@ -248,8 +248,8 @@ layers := []gfx.Layer{modal.Layer(ctx, ctx.Width, ctx.Height, 100)}
 
 ```go
 // Switch theme without globals — return a Cmd emitting ThemeChangedMsg (or call prog.SetTheme(next)):
-reg := theme.NewRegistry() // midnight, oled-mono, dawn, halo, sumi
-nextTheme, _ := reg.Get("sumi")
+reg := theme.NewRegistry() // midnight, oled-mono, dawn
+nextTheme, _ := reg.Get("oled-mono")
 cmd := func() pulse.Msg { return pulse.ThemeChangedMsg{Theme: nextTheme} }
 
 // Switch Liquid Glass material on any widget.Modal or widget.ApprovalModal:
@@ -267,7 +267,7 @@ layer := m.Layer(ctx, ctx.Width, ctx.Height, 50, func(ctx pulse.FrameContext, in
 func TestAppFlow(t *testing.T) {
 	t.Parallel()
 
-	h := testkit.New(&App{}, 120, 32, testkit.WithTheme(theme.Halo()))
+	h := testkit.New(&App{}, 120, 32, testkit.WithTheme(theme.Midnight()))
 	h.AssertContains(t, "Pulse App")
 
 	// Verify idle zero-tick invariant:

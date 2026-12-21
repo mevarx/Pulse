@@ -30,26 +30,29 @@ Use [Conventional Commits](https://www.conventionalcommits.org/):
 Run the full verification suite before opening a PR:
 
 ```bash
-# 1. Full race-detector test suite
+# 1. Code formatting check (must produce no output)
+gofmt -l .
+
+# 2. Full race-detector test suite
 go test -race -count=1 ./...
 
-# 2. Static analysis
+# 3. Static analysis
 go vet ./...
 
-# 3. Windows VT cross-compilation check
+# 4. Windows VT cross-compilation check
 GOOS=windows GOARCH=amd64 go build ./...
 GOOS=windows GOARCH=amd64 go vet ./...
 
-# 4. Input decoder fuzz test
+# 5. Input decoder fuzz test
 go test -fuzz=FuzzDecodeInput -fuzztime=3s ./term/...
 
-# 5. Hot-path zero-alloc benchmarks
+# 6. Hot-path zero-alloc benchmarks
 go test -bench=. -benchmem -run='^$' ./gfx/... ./clock/... ./cache/...
 
-# 6. Verify pure-stdlib isolation of core packages
+# 7. Verify pure-stdlib isolation of core packages
 go list -f '{{.ImportPath}}: {{.Imports}}' ./gfx ./clock ./cache ./layout ./theme
 
-# 7. Optional Ultraviolet sub-module verification
+# 8. Optional Ultraviolet sub-module verification
 (cd backend/uv && go test -race -count=1 ./... && go vet ./... && GOOS=windows GOARCH=amd64 go build ./...)
 ```
 

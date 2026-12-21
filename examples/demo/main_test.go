@@ -209,20 +209,20 @@ func TestDemoGroupToggleAndPaletteCommandExecution(t *testing.T) {
 	}
 }
 
-func TestDemoMaterialCyclingAndWinmarchyThemes(t *testing.T) {
+func TestDemoMaterialCyclingAndThemes(t *testing.T) {
 	t.Parallel()
 
 	m := NewDemoModel()
-	h := testkit.New(m, 130, 34, testkit.WithTheme(theme.Halo()))
+	h := testkit.New(m, 130, 34, testkit.WithTheme(theme.Midnight()))
 
-	// Initial state: Halo theme + Liquid Glass material.
-	if h.Context().Theme.Name != "halo" {
-		t.Fatalf("initial theme = %q, want halo", h.Context().Theme.Name)
+	// Initial state: Midnight theme + Liquid Glass material.
+	if h.Context().Theme.Name != "midnight" {
+		t.Fatalf("initial theme = %q, want midnight", h.Context().Theme.Name)
 	}
 	if m.material() != gfx.MaterialGlass {
 		t.Fatalf("initial material = %v, want glass", m.material())
 	}
-	h.AssertContains(t, "theme:halo")
+	h.AssertContains(t, "theme:midnight")
 	h.AssertContains(t, "mat:glass")
 
 	// Open Command Palette so we can observe live Layer.Glass updates across all 4 materials.
@@ -278,9 +278,9 @@ func TestDemoMaterialCyclingAndWinmarchyThemes(t *testing.T) {
 		}
 	}
 
-	// Close palette and cycle through all 5 themes starting at halo -> sumi -> midnight -> oled-mono -> dawn -> halo.
+	// Close palette and cycle through all 3 built-in themes: midnight -> oled-mono -> dawn -> midnight.
 	h.PressKey(term.KeyEscape, 0)
-	wantThemes := []string{"sumi", "midnight", "oled-mono", "dawn", "halo"}
+	wantThemes := []string{"oled-mono", "dawn", "midnight"}
 	prevEpoch := h.Context().ThemeEpoch
 	for _, wantName := range wantThemes {
 		h.SendKey(term.KeyEvent{Key: term.KeyRune, Rune: 't', Mod: term.ModCtrl})
@@ -299,7 +299,7 @@ func TestDemoHitMapClickToFocusAndMultilineComposer(t *testing.T) {
 	t.Parallel()
 
 	m := NewDemoModel()
-	h := testkit.New(m, 130, 34, testkit.WithTheme(theme.Halo()))
+	h := testkit.New(m, 130, 34, testkit.WithTheme(theme.Midnight()))
 
 	if m.router.Focus() != paneTranscript {
 		t.Fatalf("initial focus = %q, want %q", m.router.Focus(), paneTranscript)

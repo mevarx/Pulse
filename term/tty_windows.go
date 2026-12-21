@@ -15,9 +15,9 @@ type platformTTY struct {
 	in  *os.File
 	out *os.File
 
-	mu          sync.Mutex
-	rawActive   bool
-	savedInMode uint32
+	mu           sync.Mutex
+	rawActive    bool
+	savedInMode  uint32
 	savedOutMode uint32
 }
 

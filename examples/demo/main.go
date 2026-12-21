@@ -35,7 +35,7 @@ const (
 	groupExplore   = "explore"
 )
 
-var themeOrder = []string{"halo", "sumi", "midnight", "oled-mono", "dawn"}
+var themeOrder = []string{"midnight", "oled-mono", "dawn"}
 
 var materialOrder = []gfx.Material{
 	gfx.MaterialGlass,
@@ -106,7 +106,7 @@ var _ pulse.Overlay = (*paletteOverlay)(nil)
 func newPaletteOverlay(mat gfx.Material, onSelect func(widget.ListItem) pulse.Cmd, onClose func()) *paletteOverlay {
 	items := []widget.ListItem{
 		{ID: "toggle-sidebar", Title: "Toggle Sidebar", Description: "Show/hide 32-col sidebar (Ctrl+B)", FilterValue: "toggle-sidebar sidebar layout"},
-		{ID: "switch-theme", Title: "Switch Theme", Description: "Cycle halo -> sumi -> midnight -> oled-mono -> dawn (Ctrl+T)", FilterValue: "switch-theme theme color halo sumi dawn"},
+		{ID: "switch-theme", Title: "Switch Theme", Description: "Cycle midnight -> oled-mono -> dawn (Ctrl+T)", FilterValue: "switch-theme theme color midnight oled dawn"},
 		{ID: "cycle-material", Title: "Cycle Surface Material", Description: "Cycle glass -> blurred -> clear -> solid (Ctrl+G)", FilterValue: "cycle-material surface material glass blurred clear solid"},
 		{ID: "copy-summary", Title: "Copy Summary (OSC 52)", Description: "Copy session summary to clipboard (Ctrl+Y)", FilterValue: "copy-summary clipboard osc52 yank"},
 		{ID: "simulate-stream", Title: "Simulate Stream", Description: "Stream tokens at 20 fps with live shimmer (Ctrl+S)", FilterValue: "simulate-stream stream tokens"},
@@ -125,7 +125,7 @@ func newPaletteOverlay(mat gfx.Material, onSelect func(widget.ListItem) pulse.Cm
 	}
 }
 
-func (p *paletteOverlay) ID() string              { return overlayPalette }
+func (p *paletteOverlay) ID() string               { return overlayPalette }
 func (p *paletteOverlay) Priority() pulse.Priority { return pulse.PriorityNormal }
 
 func (p *paletteOverlay) Update(msg pulse.Msg, ctx pulse.FrameContext) (pulse.Cmd, bool) {
@@ -910,7 +910,7 @@ func (m *DemoModel) cycleTheme(ctx pulse.FrameContext) pulse.Cmd {
 	nextName := themeOrder[nextIdx]
 	nextTheme, ok := m.registry.Get(nextName)
 	if !ok {
-		nextTheme = theme.Halo()
+		nextTheme = theme.Midnight()
 	}
 	m.themeIdx = nextIdx
 	return func() pulse.Msg {
@@ -1143,7 +1143,7 @@ func blitBuffer(dst, src *gfx.Buffer, x, y int) {
 
 func main() {
 	model := NewDemoModel(WithClipboardWriter(os.Stdout))
-	p := pulse.NewProgram(model, pulse.WithTheme(theme.Halo()))
+	p := pulse.NewProgram(model, pulse.WithTheme(theme.Midnight()))
 	if err := p.Run(context.Background()); err != nil {
 		fmt.Fprintf(os.Stderr, "pulse demo error: %v\n", err)
 		log.Fatal(err)

@@ -53,19 +53,19 @@ func TestFrameContextHelpers(t *testing.T) {
 }
 
 type recordModel struct {
-	mu           sync.Mutex
-	msgs         []Msg
-	contexts     []FrameContext
-	initCmd      Cmd
-	onUpdate     func(m *recordModel, msg Msg, ctx FrameContext) Cmd
-	altScreen    bool
-	mouseMode    term.MouseMode
-	paste        bool
-	cursor       bool
-	liveClock    bool
-	renderText   string
-	panicOnKey   rune
-	panicOnView  bool
+	mu          sync.Mutex
+	msgs        []Msg
+	contexts    []FrameContext
+	initCmd     Cmd
+	onUpdate    func(m *recordModel, msg Msg, ctx FrameContext) Cmd
+	altScreen   bool
+	mouseMode   term.MouseMode
+	paste       bool
+	cursor      bool
+	liveClock   bool
+	renderText  string
+	panicOnKey  rune
+	panicOnView bool
 }
 
 func (m *recordModel) Init() Cmd {

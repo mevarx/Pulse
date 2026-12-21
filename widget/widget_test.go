@@ -495,7 +495,7 @@ func TestModalAndApprovalModalMaterials(t *testing.T) {
 
 	t0 := time.Unix(1700000000, 0)
 	ctx := testCtx(t0, true)
-	ctx.Theme = theme.Halo()
+	ctx.Theme = theme.Midnight()
 	ctx.ThemeEpoch = ctx.Theme.Epoch
 
 	materials := []gfx.Material{

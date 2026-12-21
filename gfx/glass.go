@@ -14,8 +14,8 @@ const (
 	// MaterialBlurred renders an acrylic frosted surface with softened backdrop
 	// contrast and deterministic monochrome frost grain.
 	MaterialBlurred
-	// MaterialGlass renders Winmarchy-inspired Liquid Glass with luminance-adaptive
-	// tinting, vibrancy lift, vertical optical sheen, frost grain, and Tahoe
+	// MaterialGlass renders Liquid Glass with luminance-adaptive
+	// tinting, vibrancy lift, vertical optical sheen, frost grain, and directional
 	// corner-light border physics.
 	MaterialGlass
 )
@@ -53,7 +53,7 @@ type GlassOpts struct {
 	Border         Border
 }
 
-// DefaultGlassOpts returns tuned Winmarchy defaults for the given material,
+// DefaultGlassOpts returns tuned defaults for the given material,
 // tint/accent colors, and dark/light polarity.
 func DefaultGlassOpts(mat Material, tint, accent Color, dark bool) GlassOpts {
 	shadowStrength := 0.45
@@ -298,8 +298,8 @@ func lerpSRGB(a, b Color, t float64) Color {
 	)
 }
 
-// DrawGlassBorder renders the perimeter border of (x, y, w, h) using Winmarchy /
-// Tahoe optical border physics:
+// DrawGlassBorder renders the perimeter border of (x, y, w, h) using directional
+// corner-light optical border physics:
 //   - Top-left directional light L = normalize(-0.55, -0.83) dotted with each
 //     border cell's outward normal for specular rim illumination.
 //   - Tahoe corner-light weight brightening TL and BR corners while fading

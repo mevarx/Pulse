@@ -6,8 +6,6 @@ func BuiltinThemes() []Theme {
 		Midnight(),
 		OLEDMono(),
 		Dawn(),
-		Halo(),
-		Sumi(),
 	}
 }
 

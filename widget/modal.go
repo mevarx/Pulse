@@ -9,7 +9,7 @@ import (
 )
 
 // Modal is a framed dialog helper with a rounded border, CIELAB gradient title
-// bar, safe CenterRect clamping, backdrop dimming, and optional Winmarchy
+// bar, safe CenterRect clamping, backdrop dimming, and optional
 // Liquid Glass materiality (MaterialGlass, MaterialBlurred, MaterialClear, or
 // MaterialSolid).
 type Modal struct {

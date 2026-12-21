@@ -5,6 +5,13 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test-linux:
     name: Test, Vet, Fuzz & Isolation (Linux)
@@ -15,6 +22,15 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.24'
+
+      - name: Check gofmt formatting
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "ERROR: files not formatted with gofmt:" >&2
+            echo "$unformatted" >&2
+            exit 1
+          fi
 
       - name: Run race-detector test suite
         run: go test -race -count=1 ./...
@@ -75,7 +91,8 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version-file: backend/uv/go.mod
+          go-version: 'stable'
+          cache-dependency-path: backend/uv/go.sum
 
       - name: Test, vet, and cross-compile backend/uv
         working-directory: backend/uv
@@ -83,3 +100,4 @@ jobs:
           go test -race -count=1 ./...
           go vet ./...
           GOOS=windows GOARCH=amd64 go build ./...
+          GOOS=windows GOARCH=amd64 go vet ./...

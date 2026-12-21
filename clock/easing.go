@@ -16,7 +16,7 @@ func CubicBezier(x1, y1, x2, y2 float64) Curve {
 	return Curve{X1: x1, Y1: y1, X2: x2, Y2: y2}
 }
 
-// Winmarchy Fluent motion curves from looknfeel.lua.
+// Fluent cubic-bezier motion presets.
 var (
 	// FluentOut is a fast-out deceleration curve for entrances and reveals.
 	FluentOut = CubicBezier(0.16, 1.0, 0.3, 1.0)
