@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mevarx/Pulse/gfx"
 	"github.com/mevarx/Pulse/term"
 	"github.com/mevarx/Pulse/testkit"
 	"github.com/mevarx/Pulse/theme"
@@ -202,5 +203,91 @@ func TestDemoGroupToggleAndPaletteCommandExecution(t *testing.T) {
 	h.PressKey(term.KeyEnter, 0)
 	if !h.Quit() {
 		t.Fatal("expected executing 'quit' from Command Palette to quit the app")
+	}
+}
+
+func TestDemoMaterialCyclingAndWinmarchyThemes(t *testing.T) {
+	t.Parallel()
+
+	m := NewDemoModel()
+	h := testkit.New(m, 130, 34, testkit.WithTheme(theme.Halo()))
+
+	// Initial state: Halo theme + Liquid Glass material.
+	if h.Context().Theme.Name != "halo" {
+		t.Fatalf("initial theme = %q, want halo", h.Context().Theme.Name)
+	}
+	if m.material() != gfx.MaterialGlass {
+		t.Fatalf("initial material = %v, want glass", m.material())
+	}
+	h.AssertContains(t, "theme:halo")
+	h.AssertContains(t, "mat:glass")
+
+	// Open Command Palette so we can observe live Layer.Glass updates across all 4 materials.
+	h.SendKey(term.KeyEvent{Key: term.KeyRune, Rune: 'p', Mod: term.ModCtrl})
+	if !m.overlays.Has(overlayPalette) {
+		t.Fatal("expected Command Palette open")
+	}
+	findPaletteLayer := func() *gfx.Layer {
+		for i := range h.View().Layers {
+			// Palette sits at z=10 (below toast z=200).
+			if h.View().Layers[i].Z == 10 {
+				return &h.View().Layers[i]
+			}
+		}
+		return nil
+	}
+
+	if l := findPaletteLayer(); l == nil || l.Glass == nil || l.Glass.Material != gfx.MaterialGlass {
+		t.Fatalf("expected initial palette Layer.Glass with MaterialGlass, got %+v", l)
+	}
+
+	// Cycle Ctrl+G: glass -> blurred -> clear -> solid -> glass.
+	steps := []struct {
+		wantMat   gfx.Material
+		wantGlass bool
+	}{
+		{gfx.MaterialBlurred, true},
+		{gfx.MaterialClear, true},
+		{gfx.MaterialSolid, false},
+		{gfx.MaterialGlass, true},
+	}
+	for _, st := range steps {
+		h.SendKey(term.KeyEvent{Key: term.KeyRune, Rune: 'g', Mod: term.ModCtrl})
+		if m.material() != st.wantMat {
+			t.Fatalf("after Ctrl+G material = %v, want %v", m.material(), st.wantMat)
+		}
+		h.AssertContains(t, "mat:"+st.wantMat.String())
+		h.AssertContains(t, "Material: "+st.wantMat.String())
+		if len(h.LastDiffBytes()) == 0 {
+			t.Fatalf("expected non-empty diff when switching to %v", st.wantMat)
+		}
+
+		layer := findPaletteLayer()
+		if layer == nil {
+			t.Fatalf("missing palette layer for material %v", st.wantMat)
+		}
+		if st.wantGlass {
+			if layer.Glass == nil || layer.Glass.Material != st.wantMat {
+				t.Fatalf("palette Layer.Glass = %+v, want material %v", layer.Glass, st.wantMat)
+			}
+		} else if layer.Glass != nil {
+			t.Fatalf("expected nil Layer.Glass for MaterialSolid, got %+v", layer.Glass)
+		}
+	}
+
+	// Close palette and cycle through all 5 themes starting at halo -> sumi -> midnight -> oled-mono -> dawn -> halo.
+	h.PressKey(term.KeyEscape, 0)
+	wantThemes := []string{"sumi", "midnight", "oled-mono", "dawn", "halo"}
+	prevEpoch := h.Context().ThemeEpoch
+	for _, wantName := range wantThemes {
+		h.SendKey(term.KeyEvent{Key: term.KeyRune, Rune: 't', Mod: term.ModCtrl})
+		if got := h.Context().Theme.Name; got != wantName {
+			t.Fatalf("after Ctrl+T theme = %q, want %q", got, wantName)
+		}
+		if h.Context().ThemeEpoch <= prevEpoch {
+			t.Fatalf("ThemeEpoch did not bump on %q: prev=%d now=%d", wantName, prevEpoch, h.Context().ThemeEpoch)
+		}
+		prevEpoch = h.Context().ThemeEpoch
+		h.AssertContains(t, "theme:"+wantName)
 	}
 }

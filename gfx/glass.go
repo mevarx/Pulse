@@ -1,0 +1,467 @@
+package gfx
+
+import "math"
+
+// Material defines the surface translucency and optical rendering mode for
+// overlays, modals, and cards.
+type Material uint8
+
+const (
+	// MaterialSolid renders an opaque tinted surface with a clean hairline border.
+	MaterialSolid Material = iota
+	// MaterialClear preserves underlying backdrop cells with an ultra-light tint.
+	MaterialClear
+	// MaterialBlurred renders an acrylic frosted surface with softened backdrop
+	// contrast and deterministic monochrome frost grain.
+	MaterialBlurred
+	// MaterialGlass renders Winmarchy-inspired Liquid Glass with luminance-adaptive
+	// tinting, vibrancy lift, vertical optical sheen, frost grain, and Tahoe
+	// corner-light border physics.
+	MaterialGlass
+)
+
+// String returns the canonical lowercase material name.
+func (m Material) String() string {
+	switch m {
+	case MaterialSolid:
+		return "solid"
+	case MaterialClear:
+		return "clear"
+	case MaterialBlurred:
+		return "blurred"
+	case MaterialGlass:
+		return "glass"
+	default:
+		return "solid"
+	}
+}
+
+// GlassOpts configures Liquid Glass / Acrylic surface rendering, border optics,
+// and multiplicative drop shadows.
+type GlassOpts struct {
+	Material       Material
+	TintColor      Color
+	AccentColor    Color
+	TintAlpha      float64
+	Vibrancy       float64
+	GlowWeight     float64
+	CornerLight    float64
+	Noise          float64
+	Shadow         bool
+	ShadowStrength float64
+	Dark           bool
+	Border         Border
+}
+
+// DefaultGlassOpts returns tuned Winmarchy defaults for the given material,
+// tint/accent colors, and dark/light polarity.
+func DefaultGlassOpts(mat Material, tint, accent Color, dark bool) GlassOpts {
+	opts := GlassOpts{
+		Material:       mat,
+		TintColor:      tint,
+		AccentColor:    accent,
+		Shadow:         true,
+		ShadowStrength: 0.45,
+		Dark:           dark,
+		Border:         BorderRounded,
+	}
+	switch mat {
+	case MaterialSolid:
+		opts.TintAlpha = 1.0
+		opts.Vibrancy = 1.0
+		opts.GlowWeight = 0.0
+		opts.CornerLight = 0.0
+		opts.Noise = 0.0
+	case MaterialClear:
+		opts.TintAlpha = 0.06
+		opts.Vibrancy = 1.05
+		opts.GlowWeight = 0.25
+		opts.CornerLight = 0.55
+		opts.Noise = 0.0
+		opts.ShadowStrength = 0.38
+	case MaterialBlurred:
+		opts.TintAlpha = 0.68
+		opts.Vibrancy = 1.08
+		opts.GlowWeight = 0.20
+		opts.CornerLight = 0.35
+		opts.Noise = 0.025
+	case MaterialGlass:
+		opts.TintAlpha = 0.26
+		opts.Vibrancy = 1.30
+		opts.GlowWeight = 0.35
+		opts.CornerLight = 0.65
+		opts.Noise = 0.02
+	default:
+		opts.Material = MaterialSolid
+		opts.TintAlpha = 1.0
+		opts.Vibrancy = 1.0
+	}
+	return opts
+}
+
+// ApplyShadow applies a soft 2-column right + 1-row bottom multiplicative drop
+// shadow around rectangle (x, y, w, h), darkening underlying cell Fg and Bg RGB
+// values without overwriting runes or stamping opaque black blocks.
+func ApplyShadow(buf *Buffer, x, y, w, h int, strength float64) {
+	if buf == nil || w <= 0 || h <= 0 || buf.Width <= 0 || buf.Height <= 0 {
+		return
+	}
+	strength = clamp01(strength)
+	if strength <= 0 {
+		return
+	}
+
+	innerFactor := 1.0 - strength
+	outerFactor := 1.0 - strength*0.60
+
+	// Right 2 columns: [x+w, x+w+2) across rows [y+1, y+h+1).
+	ryStart := max(0, y+1)
+	ryEnd := min(buf.Height, y+h+1)
+	for row := ryStart; row < ryEnd; row++ {
+		base := row * buf.Width
+		if col := x + w; col >= 0 && col < buf.Width {
+			darkenCell(&buf.Cells[base+col], innerFactor)
+		}
+		if col := x + w + 1; col >= 0 && col < buf.Width {
+			darkenCell(&buf.Cells[base+col], outerFactor)
+		}
+	}
+
+	// Bottom 1 row: [x+2, x+w) at row y+h (avoids double-darkening bottom-right corner).
+	if row := y + h; row >= 0 && row < buf.Height {
+		base := row * buf.Width
+		bxStart := max(0, x+2)
+		bxEnd := min(buf.Width, x+w)
+		for col := bxStart; col < bxEnd; col++ {
+			darkenCell(&buf.Cells[base+col], innerFactor)
+		}
+	}
+}
+
+func darkenCell(c *Cell, factor float64) {
+	c.Style.Bg = scaleColorRGB(c.Style.Bg, factor, true)
+	c.Style.Fg = scaleColorRGB(c.Style.Fg, factor, false)
+}
+
+// ApplyGlassRect transforms the underlying cells in buf inside (x, y, w, h)
+// according to opts.Material. For translucent materials (Clear, Blurred, Glass),
+// underlying cell runes and wide-rune invariants are preserved while colors are
+// blended, frosted, and softened so foreground text layered on top reads crisply.
+func ApplyGlassRect(buf *Buffer, x, y, w, h int, opts GlassOpts) {
+	if buf == nil || w <= 0 || h <= 0 || buf.Width <= 0 || buf.Height <= 0 {
+		return
+	}
+	xStart := max(0, x)
+	yStart := max(0, y)
+	xEnd := min(buf.Width, x+w)
+	yEnd := min(buf.Height, y+h)
+	if xStart >= xEnd || yStart >= yEnd {
+		return
+	}
+
+	tint := resolvedColor(opts.TintColor, opts.Dark, true)
+	alpha := clamp01(opts.TintAlpha)
+	noiseAmp := opts.Noise
+	if noiseAmp < 0 {
+		noiseAmp = 0
+	}
+
+	if opts.Material == MaterialSolid {
+		solidSt := Style{Bg: tint}
+		for row := yStart; row < yEnd; row++ {
+			for col := xStart; col < xEnd; col++ {
+				buf.setCellWithWidth(col, row, ' ', 1, solidSt)
+			}
+		}
+		return
+	}
+
+	vibrancy := opts.Vibrancy
+	if vibrancy <= 0 {
+		vibrancy = 1.0
+	}
+	glow := clamp01(opts.GlowWeight)
+	hDenom := float64(max(1, h-1))
+
+	// Hoist constant tint CIELAB conversion outside the per-cell loop.
+	tintL, tintA, tintB := rgbToLAB(tint.R, tint.G, tint.B)
+
+	for row := yStart; row < yEnd; row++ {
+		base := row * buf.Width
+		ty := clamp01(float64(row-y) / hDenom)
+
+		for col := xStart; col < xEnd; col++ {
+			cell := &buf.Cells[base+col]
+			baseBg := resolvedColor(cell.Style.Bg, opts.Dark, true)
+			baseFg := resolvedColor(cell.Style.Fg, opts.Dark, false)
+
+			var newBg Color
+			var fgFade float64
+
+			switch opts.Material {
+			case MaterialClear:
+				newBg = lerpToLAB(baseBg, tintL, tintA, tintB, alpha)
+				fgFade = clamp01(0.25 + alpha*0.50)
+
+			case MaterialBlurred:
+				newBg = lerpToLAB(baseBg, tintL, tintA, tintB, alpha)
+				if noiseAmp > 0 {
+					newBg = addMonochromeDelta(newBg, frostGrain(col, row)*noiseAmp)
+				}
+				fgFade = 0.72
+				cell.Style.Attrs |= AttrDim
+
+			case MaterialGlass:
+				br, bg, bb := colorToFloat(baseBg)
+				br, bg, bb = boostVibrancy(br, bg, bb, vibrancy)
+				lum := 0.2126*br + 0.7152*bg + 0.0722*bb
+
+				// Luminance-adaptive tint alpha keeps contrast stable over both dark
+				// and bright backdrop regions.
+				var adaptAlpha float64
+				if opts.Dark {
+					adaptAlpha = clamp01(alpha + lum*0.18)
+				} else {
+					adaptAlpha = clamp01(alpha + (1.0-lum)*0.18)
+				}
+
+				vibrantBg := RGB(clampByte(br), clampByte(bg), clampByte(bb))
+				newBg = lerpToLAB(vibrantBg, tintL, tintA, tintB, adaptAlpha)
+
+				// Top-to-bottom vertical optical sheen: subtle lift at top, gentle depth at bottom.
+				lift := 0.075 * max(glow, 0.25)
+				depth := 0.045 * max(glow, 0.25)
+				sheen := (1.0-ty)*lift - ty*depth
+				if noiseAmp > 0 {
+					sheen += frostGrain(col, row) * noiseAmp
+				}
+				newBg = addMonochromeDelta(newBg, sheen)
+				fgFade = 0.64
+				cell.Style.Attrs |= AttrDim
+			}
+
+			cell.Style.Bg = newBg
+			cell.Style.Fg = lerpSRGB(baseFg, newBg, fgFade)
+		}
+	}
+}
+
+func lerpToLAB(a Color, l2, a2, b2, t float64) Color {
+	ar, ag, ab := a.ToRGB()
+	if t <= 0 {
+		return RGB(ar, ag, ab)
+	}
+	l1, a1, b1 := rgbToLAB(ar, ag, ab)
+	r, g, b := labToRGB(l1+(l2-l1)*t, a1+(a2-a1)*t, b1+(b2-b1)*t)
+	return RGB(r, g, b)
+}
+
+func lerpSRGB(a, b Color, t float64) Color {
+	ar, ag, ab := a.ToRGB()
+	br, bg, bb := b.ToRGB()
+	return RGB(
+		uint8(math.Round(float64(ar)+(float64(br)-float64(ar))*t)),
+		uint8(math.Round(float64(ag)+(float64(bg)-float64(ag))*t)),
+		uint8(math.Round(float64(ab)+(float64(bb)-float64(ab))*t)),
+	)
+}
+
+// DrawGlassBorder renders the perimeter border of (x, y, w, h) using Winmarchy /
+// Tahoe optical border physics:
+//   - Top-left directional light L = normalize(-0.55, -0.83) dotted with each
+//     border cell's outward normal for specular rim illumination.
+//   - Tahoe corner-light weight brightening TL and BR corners while fading
+//     smoothly toward TR and BL corners.
+//   - Subtle AccentColor bezel prism tint.
+//
+// Under MaterialSolid, a uniform muted hairline border is drawn.
+func DrawGlassBorder(buf *Buffer, x, y, w, h int, opts GlassOpts) {
+	if buf == nil || w <= 0 || h <= 0 || buf.Width <= 0 || buf.Height <= 0 {
+		return
+	}
+
+	border := opts.Border
+	if border == (Border{}) {
+		border = BorderRounded
+	}
+
+	tint := resolvedColor(opts.TintColor, opts.Dark, true)
+	accent := opts.AccentColor
+	if !accent.IsSet() {
+		if opts.Dark {
+			accent = RGB(156, 197, 248)
+		} else {
+			accent = RGB(64, 120, 210)
+		}
+	}
+
+	// Base rim and specular peak colors.
+	var baseRim Color
+	if opts.Dark {
+		baseRim = LerpLAB(tint, RGB(120, 130, 150), 0.36)
+	} else {
+		baseRim = LerpLAB(tint, RGB(96, 104, 118), 0.42)
+	}
+
+	glow := clamp01(opts.GlowWeight)
+	cornerLight := clamp01(opts.CornerLight)
+	specPeak := LerpLAB(RGB(255, 255, 255), accent, clamp01(glow*0.48))
+
+	// Normalized top-left directional light vector L = normalize(-0.55, -0.83).
+	const (
+		lightX = -0.5523724356957945
+		lightY = -0.8335986210991081
+		diagN  = 0.7071067811865476
+	)
+
+	wDenom := float64(max(1, w-1))
+	hDenom := float64(max(1, h-1))
+
+	drawEdgeCell := func(bx, by int, r rune, nx, ny float64) {
+		if r == 0 || bx < 0 || by < 0 || bx >= buf.Width || by >= buf.Height {
+			return
+		}
+		cellBg := buf.At(bx, by).Style.Bg
+		if !cellBg.IsSet() {
+			cellBg = tint
+		}
+
+		var fg Color
+		if opts.Material == MaterialSolid {
+			fg = LerpLAB(baseRim, accent, 0.12)
+		} else {
+			u := float64(bx-x) / wDenom
+			v := float64(by-y) / hDenom
+			// Tahoe diagonal proximity: 1.0 at TL (0,0) & BR (1,1), 0.0 at TR (1,0) & BL (0,1).
+			diagProx := 1.0 - math.Abs(u-v)
+			tahoe := diagProx * diagProx
+			dirDot := clamp01(nx*lightX + ny*lightY)
+
+			weight := clamp01(0.14 + cornerLight*(0.56*tahoe+0.26*dirDot) + glow*0.24*dirDot)
+			fg = LerpLAB(baseRim, specPeak, weight)
+		}
+
+		buf.setCellWithWidth(bx, by, r, 1, Style{Fg: fg, Bg: cellBg})
+	}
+
+	if w == 1 && h == 1 {
+		drawEdgeCell(x, y, border.TopLeft, -diagN, -diagN)
+		return
+	}
+
+	x2 := x + w - 1
+	y2 := y + h - 1
+
+	if h == 1 {
+		drawEdgeCell(x, y, border.TopLeft, -diagN, -diagN)
+		for col := x + 1; col < x2; col++ {
+			drawEdgeCell(col, y, border.Top, 0, -1)
+		}
+		drawEdgeCell(x2, y, border.TopRight, diagN, -diagN)
+		return
+	}
+	if w == 1 {
+		drawEdgeCell(x, y, border.TopLeft, -diagN, -diagN)
+		for row := y + 1; row < y2; row++ {
+			drawEdgeCell(x, row, border.Left, -1, 0)
+		}
+		drawEdgeCell(x, y2, border.BottomLeft, -diagN, diagN)
+		return
+	}
+
+	// Corners.
+	drawEdgeCell(x, y, border.TopLeft, -diagN, -diagN)
+	drawEdgeCell(x2, y, border.TopRight, diagN, -diagN)
+	drawEdgeCell(x, y2, border.BottomLeft, -diagN, diagN)
+	drawEdgeCell(x2, y2, border.BottomRight, diagN, diagN)
+
+	// Horizontal edges.
+	for col := x + 1; col < x2; col++ {
+		drawEdgeCell(col, y, border.Top, 0, -1)
+		drawEdgeCell(col, y2, border.Bottom, 0, 1)
+	}
+
+	// Vertical edges.
+	for row := y + 1; row < y2; row++ {
+		drawEdgeCell(x, row, border.Left, -1, 0)
+		drawEdgeCell(x2, row, border.Right, 1, 0)
+	}
+}
+
+func clamp01(v float64) float64 {
+	if v <= 0 {
+		return 0
+	}
+	if v >= 1 {
+		return 1
+	}
+	return v
+}
+
+func clampByte(v float64) uint8 {
+	return uint8(math.Round(clamp01(v) * 255.0))
+}
+
+func resolvedColor(c Color, dark bool, isBg bool) Color {
+	if c.IsSet() {
+		r, g, b := c.ToRGB()
+		return RGB(r, g, b)
+	}
+	if dark {
+		if isBg {
+			return RGB(12, 14, 18)
+		}
+		return RGB(215, 220, 230)
+	}
+	if isBg {
+		return RGB(244, 246, 250)
+	}
+	return RGB(28, 32, 40)
+}
+
+func colorToFloat(c Color) (r, g, b float64) {
+	r8, g8, b8 := c.ToRGB()
+	return float64(r8) / 255.0, float64(g8) / 255.0, float64(b8) / 255.0
+}
+
+func scaleColorRGB(c Color, factor float64, isBg bool) Color {
+	if !c.IsSet() {
+		c = resolvedColor(c, true, isBg)
+	}
+	r, g, b := colorToFloat(c)
+	return RGB(clampByte(r*factor), clampByte(g*factor), clampByte(b*factor))
+}
+
+func boostVibrancy(r, g, b, vibrancy float64) (float64, float64, float64) {
+	luma := 0.2126*r + 0.7152*g + 0.0722*b
+	return clamp01(luma + (r-luma)*vibrancy),
+		clamp01(luma + (g-luma)*vibrancy),
+		clamp01(luma + (b-luma)*vibrancy)
+}
+
+func addMonochromeDelta(c Color, delta float64) Color {
+	r, g, b := colorToFloat(c)
+	return RGB(clampByte(r+delta), clampByte(g+delta), clampByte(b+delta))
+}
+
+func fract(v float64) float64 {
+	return v - math.Floor(v)
+}
+
+func hash12(px, py float64) float64 {
+	p3x := fract(px * 0.1031)
+	p3y := fract(py * 0.1031)
+	p3z := p3x
+	dot := p3x*(p3y+33.33) + p3y*(p3z+33.33) + p3z*(p3x+33.33)
+	p3x += dot
+	p3y += dot
+	p3z += dot
+	return fract((p3x + p3y) * p3z)
+}
+
+// frostGrain returns a deterministic triangular-distributed monochrome grain
+// sample in [-1, 1] for terminal cell coordinates (x, y).
+func frostGrain(x, y int) float64 {
+	fx, fy := float64(x), float64(y)
+	return hash12(fx, fy) + hash12(fx*1.7+17.0, fy*1.7+17.0) - 1.0
+}

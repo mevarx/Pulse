@@ -490,6 +490,114 @@ func TestModalAndApprovalModalPreemptWithGrace(t *testing.T) {
 	}
 }
 
+func TestModalAndApprovalModalMaterials(t *testing.T) {
+	t.Parallel()
+
+	t0 := time.Unix(1700000000, 0)
+	ctx := testCtx(t0, true)
+	ctx.Theme = theme.Halo()
+	ctx.ThemeEpoch = ctx.Theme.Epoch
+
+	materials := []gfx.Material{
+		gfx.MaterialSolid,
+		gfx.MaterialClear,
+		gfx.MaterialBlurred,
+		gfx.MaterialGlass,
+	}
+
+	for _, mat := range materials {
+		mat := mat
+		t.Run("Modal_"+mat.String(), func(t *testing.T) {
+			t.Parallel()
+
+			// Prepare a colorful backdrop with text so translucent materials blend against it.
+			screen := gfx.NewBuffer(60, 16)
+			backdropBg := gfx.RGB(40, 80, 130)
+			screen.FillRect(0, 0, 60, 16, '·', gfx.Style{Fg: gfx.RGB(180, 200, 220), Bg: backdropBg})
+
+			m := NewModal("Palette", 36, 10)
+			m.Material = mat
+			layer := m.Layer(ctx, 60, 16, 10, func(ctx pulse.FrameContext, inner gfx.SubView) {
+				var bg theme.Color
+				if mat == gfx.MaterialSolid {
+					bg = ctx.Theme.Tokens.BgElevated
+				}
+				inner.WriteString(1, 1, "Glass body", ctx.Style(ctx.Theme.Tokens.FgBase, bg))
+			})
+
+			if mat == gfx.MaterialSolid {
+				if layer.Glass != nil {
+					t.Fatalf("MaterialSolid should leave Layer.Glass nil, got %+v", layer.Glass)
+				}
+			} else {
+				if layer.Glass == nil || layer.Glass.Material != mat {
+					t.Fatalf("Layer.Glass = %+v, want material %v", layer.Glass, mat)
+				}
+				// Interior background cells in modalBuf must stay transparent (ColorNone).
+				if c := layer.Buf.At(2, 4); c.Style.Bg.Kind != gfx.ColorNone {
+					t.Fatalf("expected transparent modal interior Bg for %v, got %+v", mat, c.Style.Bg)
+				}
+			}
+
+			var comp gfx.Compositor
+			comp.Add(layer)
+			comp.Compose(screen)
+
+			plain := screen.PlainText()
+			if !strings.Contains(plain, "Palette") || !strings.Contains(plain, "Glass body") {
+				t.Fatalf("%v composited screen missing modal content:\n%s", mat, plain)
+			}
+
+			// Verify translucent materials preserve underlying backdrop rune through empty interior
+			// and apply Tahoe corner-light border + multiplicative drop shadow.
+			if mat != gfx.MaterialSolid {
+				emptyCell := screen.At(layer.X+3, layer.Y+5)
+				if emptyCell.Rune != '·' {
+					t.Fatalf("%v empty interior overwrote backdrop rune: got %q, want '·'", mat, emptyCell.Rune)
+				}
+				if emptyCell.Style.Bg == backdropBg {
+					t.Fatalf("%v interior Bg did not blend/tint backdrop color", mat)
+				}
+				// Multiplicative shadow cell to the right of the modal must be darker than backdropBg.
+				shadowCell := screen.At(layer.X+layer.Buf.Width, layer.Y+2)
+				if shadowCell.Style.Bg.RelativeLuminance() >= backdropBg.RelativeLuminance() {
+					t.Fatalf("%v shadow cell was not darkened: shadow=%+v backdrop=%+v", mat, shadowCell.Style.Bg, backdropBg)
+				}
+				// Tahoe border TL corner should be brighter than TR corner.
+				tl := screen.At(layer.X, layer.Y).Style.Fg.RelativeLuminance()
+				tr := screen.At(layer.X+layer.Buf.Width-1, layer.Y).Style.Fg.RelativeLuminance()
+				if tl <= tr {
+					t.Fatalf("%v Tahoe border TL lum (%v) should exceed TR lum (%v)", mat, tl, tr)
+				}
+			}
+		})
+
+		t.Run("ApprovalModal_"+mat.String(), func(t *testing.T) {
+			t.Parallel()
+
+			screen := gfx.NewBuffer(70, 16)
+			screen.FillRect(0, 0, 70, 16, 'x', gfx.Style{Fg: gfx.RGB(140, 160, 190), Bg: gfx.RGB(30, 50, 80)})
+
+			am := NewApprovalModal("app-"+mat.String(), "Approve Action", "Run command?", t0)
+			am.Material = mat
+
+			layer := am.Layer(ctx, 70, 16, 100)
+			if mat == gfx.MaterialSolid && layer.Glass != nil {
+				t.Fatal("ApprovalModal MaterialSolid should leave Layer.Glass nil")
+			}
+			if mat != gfx.MaterialSolid && (layer.Glass == nil || layer.Glass.Material != mat) {
+				t.Fatalf("ApprovalModal Layer.Glass = %+v, want %v", layer.Glass, mat)
+			}
+
+			am.Render(testCtx(t0.Add(600*time.Millisecond), true), screen)
+			plain := screen.PlainText()
+			if !strings.Contains(plain, "Approve Action") || !strings.Contains(plain, "Run command?") || !strings.Contains(plain, "[N/Esc] Deny") {
+				t.Fatalf("ApprovalModal(%v) render missing expected content:\n%s", mat, plain)
+			}
+		})
+	}
+}
+
 func TestDiffViewTwoBandTinting(t *testing.T) {
 	t.Parallel()
 

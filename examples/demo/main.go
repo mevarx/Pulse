@@ -24,7 +24,14 @@ const (
 	groupExplore                 = "explore"
 )
 
-var themeOrder = []string{"midnight", "oled-mono", "dawn"}
+var themeOrder = []string{"halo", "sumi", "midnight", "oled-mono", "dawn"}
+
+var materialOrder = []gfx.Material{
+	gfx.MaterialGlass,
+	gfx.MaterialBlurred,
+	gfx.MaterialClear,
+	gfx.MaterialSolid,
+}
 
 var sampleDiff = strings.Join([]string{
 	"--- a/gfx/diff.go",
@@ -73,18 +80,21 @@ type paletteOverlay struct {
 
 var _ pulse.Overlay = (*paletteOverlay)(nil)
 
-func newPaletteOverlay(onSelect func(widget.ListItem) pulse.Cmd, onClose func()) *paletteOverlay {
+func newPaletteOverlay(mat gfx.Material, onSelect func(widget.ListItem) pulse.Cmd, onClose func()) *paletteOverlay {
 	items := []widget.ListItem{
 		{ID: "toggle-sidebar", Title: "Toggle Sidebar", Description: "Show/hide 32-col sidebar (Ctrl+B)", FilterValue: "toggle-sidebar sidebar layout"},
-		{ID: "switch-theme", Title: "Switch Theme", Description: "Cycle midnight -> oled-mono -> dawn (Ctrl+T)", FilterValue: "switch-theme theme color"},
+		{ID: "switch-theme", Title: "Switch Theme", Description: "Cycle halo -> sumi -> midnight -> oled-mono -> dawn (Ctrl+T)", FilterValue: "switch-theme theme color halo sumi"},
+		{ID: "cycle-material", Title: "Cycle Surface Material", Description: "Cycle glass -> blurred -> clear -> solid (Ctrl+G)", FilterValue: "cycle-material surface material glass blurred clear solid"},
 		{ID: "simulate-stream", Title: "Simulate Stream", Description: "Stream tokens at 20 fps with live shimmer (Ctrl+S)", FilterValue: "simulate-stream stream tokens"},
 		{ID: "trigger-approval", Title: "Trigger Approval", Description: "Open PriorityPreempt approval modal (Ctrl+A)", FilterValue: "trigger-approval approval modal danger"},
 		{ID: "quit", Title: "Quit Demo", Description: "Exit Pulse demo cleanly (Ctrl+C)", FilterValue: "quit exit"},
 	}
 	fl := widget.NewFilterList(items)
 	fl.FilterInput.Placeholder = "Type a command..."
+	modal := widget.NewModal("Command Palette", 66, 14)
+	modal.Material = mat
 	return &paletteOverlay{
-		modal:    widget.NewModal("Command Palette", 62, 13),
+		modal:    modal,
 		list:     fl,
 		onSelect: onSelect,
 		onClose:  onClose,
@@ -131,6 +141,8 @@ func (p *paletteOverlay) Render(ctx pulse.FrameContext, buf *gfx.Buffer) {
 }
 
 func (p *paletteOverlay) Layer(ctx pulse.FrameContext, canvasW, canvasH, z int) gfx.Layer {
+	translucent := p.modal.Material != gfx.MaterialSolid && !ctx.Caps.NoColor
+	baseBg := ctx.Color(ctx.Theme.Tokens.BgBase)
 	return p.modal.Layer(ctx, canvasW, canvasH, z, func(ctx pulse.FrameContext, inner gfx.SubView) {
 		bodyBuf := gfx.NewBuffer(inner.Width, inner.Height)
 		p.list.Render(ctx, bodyBuf)
@@ -140,7 +152,11 @@ func (p *paletteOverlay) Layer(ctx pulse.FrameContext, canvasW, canvasH, z int) 
 				if c.Width == 0 {
 					continue
 				}
-				inner.Set(x, y, c.Rune, c.Style)
+				st := c.Style
+				if translucent && st.Bg == baseBg {
+					st.Bg = gfx.NoColor()
+				}
+				inner.Set(x, y, c.Rune, st)
 			}
 		}
 	})
@@ -150,6 +166,7 @@ func (p *paletteOverlay) Layer(ctx pulse.FrameContext, canvasW, canvasH, z int) 
 type DemoModel struct {
 	registry    *theme.Registry
 	themeIdx    int
+	materialIdx int
 	sidebarOpen bool
 
 	overlays *pulse.OverlayStack
@@ -236,6 +253,10 @@ func NewDemoModel(opts ...DemoOption) *DemoModel {
 	})
 	m.router.RegisterGlobal("ctrl+t", func(_ pulse.KeyMsg, ctx pulse.FrameContext) (pulse.Cmd, bool) {
 		return m.cycleTheme(ctx), true
+	})
+	m.router.RegisterGlobal("ctrl+g", func(_ pulse.KeyMsg, ctx pulse.FrameContext) (pulse.Cmd, bool) {
+		m.cycleMaterial(ctx)
+		return nil, true
 	})
 	m.router.RegisterGlobal("ctrl+a", func(_ pulse.KeyMsg, ctx pulse.FrameContext) (pulse.Cmd, bool) {
 		m.openApproval(ctx.Now)
@@ -366,8 +387,8 @@ func (m *DemoModel) View(ctx pulse.FrameContext) pulse.View {
 	}
 
 	// 3. Status bar.
-	m.statusBar.Metrics = fmt.Sprintf("%dx%d | theme:%s(e%d) | layout:e%d",
-		w, h, ctx.Theme.Name, ctx.ThemeEpoch, ctx.LayoutEpoch)
+	m.statusBar.Metrics = fmt.Sprintf("%dx%d | theme:%s(e%d) | mat:%s | layout:e%d",
+		w, h, ctx.Theme.Name, ctx.ThemeEpoch, m.material().String(), ctx.LayoutEpoch)
 	if statusRect.H > 0 {
 		sbBuf := gfx.NewBuffer(statusRect.W, statusRect.H)
 		m.statusBar.Render(ctx, sbBuf)
@@ -376,12 +397,15 @@ func (m *DemoModel) View(ctx pulse.FrameContext) pulse.View {
 
 	// 4. Overlay & toast layers.
 	var layers []gfx.Layer
+	mat := m.material()
 	for i, ov := range m.overlays.All() {
 		z := 10 + i*10
 		switch o := ov.(type) {
 		case *paletteOverlay:
+			o.modal.Material = mat
 			layers = append(layers, o.Layer(ctx, w, h, z))
 		case *widget.ApprovalModal:
+			o.Material = mat
 			layers = append(layers, o.Layer(ctx, w, h, z+100))
 		default:
 			ovBuf := gfx.NewBuffer(w, h)
@@ -431,7 +455,7 @@ func (m *DemoModel) renderHeader(ctx pulse.FrameContext, root *gfx.Buffer, r lay
 	if ctx.Compact {
 		mode = "COMPACT"
 	}
-	meta := fmt.Sprintf("  [%s]  Ctrl+P Palette · Ctrl+A Approve · Ctrl+S Stream · Ctrl+T Theme · Ctrl+B Sidebar · Space Group", mode)
+	meta := fmt.Sprintf("  [%s] [%s]  Ctrl+P Palette · Ctrl+A Approve · Ctrl+G Material · Ctrl+T Theme · Ctrl+S Stream · Ctrl+B Sidebar", mode, m.material().String())
 	root.WriteString(x, r.Y, widget.TruncateToWidth(meta, max(0, r.X+r.W-x)), ctx.Style(tok.FgSubtle, bg))
 }
 
@@ -464,6 +488,7 @@ func (m *DemoModel) renderSidebar(ctx pulse.FrameContext, root *gfx.Buffer, r la
 
 	lines := []struct{ k, v string }{
 		{"Theme:", fmt.Sprintf("%s (e%d)", ctx.Theme.Name, ctx.ThemeEpoch)},
+		{"Surface:", m.material().String()},
 		{"Layout:", fmt.Sprintf("wide (e%d)", ctx.LayoutEpoch)},
 		{"Cache:", fmt.Sprintf("%d renders", m.viewport.Renders())},
 		{"Stream:", map[bool]string{true: "active (20fps)", false: "idle (0 ticks)"}[m.streaming]},
@@ -474,7 +499,7 @@ func (m *DemoModel) renderSidebar(ctx pulse.FrameContext, root *gfx.Buffer, r la
 			break
 		}
 		sv.WriteString(1, y, ln.k, keySt)
-		sv.WriteString(9, y, widget.TruncateToWidth(ln.v, max(0, r.W-10)), valSt)
+		sv.WriteString(10, y, widget.TruncateToWidth(ln.v, max(0, r.W-11)), valSt)
 		y++
 	}
 
@@ -486,8 +511,9 @@ func (m *DemoModel) renderSidebar(ctx pulse.FrameContext, root *gfx.Buffer, r la
 	hints := []string{
 		"Ctrl+P  Command Palette",
 		"Ctrl+A  Approval Modal",
-		"Ctrl+S  Simulate Stream",
+		"Ctrl+G  Cycle Material",
 		"Ctrl+T  Cycle Theme",
+		"Ctrl+S  Simulate Stream",
 		"Ctrl+B  Toggle Sidebar",
 		"Space   Toggle Group",
 		"Ctrl+C  Quit",
@@ -501,12 +527,34 @@ func (m *DemoModel) renderSidebar(ctx pulse.FrameContext, root *gfx.Buffer, r la
 	}
 }
 
+func (m *DemoModel) material() gfx.Material {
+	if m.materialIdx < 0 || m.materialIdx >= len(materialOrder) {
+		return gfx.MaterialGlass
+	}
+	return materialOrder[m.materialIdx]
+}
+
+func (m *DemoModel) cycleMaterial(ctx pulse.FrameContext) {
+	m.materialIdx = (m.materialIdx + 1) % len(materialOrder)
+	mat := m.material()
+	for _, ov := range m.overlays.All() {
+		switch o := ov.(type) {
+		case *paletteOverlay:
+			o.modal.Material = mat
+		case *widget.ApprovalModal:
+			o.Material = mat
+		}
+	}
+	m.toast.Show(widget.ToastInfo, "Material: "+mat.String(), ctx.Now, 3*time.Second)
+}
+
 func (m *DemoModel) openPalette() {
 	if m.overlays.Has(overlayPalette) {
 		m.overlays.PopID(overlayPalette)
 		return
 	}
 	p := newPaletteOverlay(
+		m.material(),
 		func(item widget.ListItem) pulse.Cmd {
 			id := item.ID
 			return func() pulse.Msg { return commandActionMsg{ID: id} }
@@ -525,6 +573,7 @@ func (m *DemoModel) openApproval(now time.Time) {
 		"Command: rm -rf ./build-cache\nThis action clears cached build artifacts.\nPress y (approve), a (always), or n/esc (deny).",
 		now,
 	)
+	modal.Material = m.material()
 	modal.OnDecision = func(d widget.ApprovalDecision) pulse.Cmd {
 		return func() pulse.Msg { return approvalResolvedMsg{Decision: d} }
 	}
@@ -614,6 +663,9 @@ func (m *DemoModel) runCommand(id string, ctx pulse.FrameContext) pulse.Cmd {
 		return nil
 	case "switch-theme":
 		return m.cycleTheme(ctx)
+	case "cycle-material":
+		m.cycleMaterial(ctx)
+		return nil
 	case "simulate-stream":
 		return m.startStream(ctx)
 	case "trigger-approval":
@@ -732,7 +784,7 @@ func blitBuffer(dst, src *gfx.Buffer, x, y int) {
 
 func main() {
 	model := NewDemoModel()
-	p := pulse.NewProgram(model)
+	p := pulse.NewProgram(model, pulse.WithTheme(theme.Halo()))
 	if err := p.Run(context.Background()); err != nil {
 		fmt.Fprintf(os.Stderr, "pulse demo error: %v\n", err)
 		log.Fatal(err)

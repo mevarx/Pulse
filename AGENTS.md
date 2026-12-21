@@ -1,0 +1,322 @@
+# AGENTS.md — Pulse Contributor & AI Agent Guide
+
+This guide documents the architecture, non-negotiable invariants, exact API contracts, build recipes, and verification gates for **Pulse** (`github.com/mevarx/Pulse`). Read this before editing code or building applications on Pulse.
+
+---
+
+## 1. Project Overview & Philosophy
+
+**Pulse** is a clean-room Go TUI framework inspired by Bubble Tea v2 and distilled from production AI agent harnesses (**Perrin** and **Skinner**), combined with **Winmarchy**-inspired terminal Liquid Glass materiality.
+
+Core principles:
+
+- **Zero Charm dependencies in root module**: The root module (`github.com/mevarx/Pulse`, Go `1.24`) depends strictly on the Go standard library plus `golang.org/x/sys` and `golang.org/x/term`. Optional Charm Ultraviolet support lives in an isolated Go sub-module (`backend/uv/`).
+- **Deterministic Elm/MVU runtime**: Every `Update` and `View` receives an immutable `pulse.FrameContext` snapshot (`Theme`, `Caps`, `Motion`, `Now`, `Width`, `Height`, `Compact`, `LayoutEpoch`, `ThemeEpoch`) — zero global mutable state.
+- **2D Cell Buffer & 0-Alloc Diff Rendering**: All views render to flat `gfx.Buffer` cell grids, compose via `gfx.Compositor` (supporting Z-ordered layers, backdrop dimming, and Liquid Glass materiality), and emit minimal ANSI cursor/SGR transitions wrapped in DEC Mode 2026 synchronized output (`\x1b[?2026h`…`\x1b[?2026l`).
+- **Safety & Determinism First**: High-stakes overlays use `PriorityPreempt` + `InputGrace` absorption; idle views arm zero animation ticks; headless tests run synchronously and deterministically via `testkit.Harness`.
+
+---
+
+## 2. Non-Negotiable Invariants
+
+Any PR or agent edit **must** preserve all of the following invariants:
+
+1. **Minimal Root Dependencies**: Root `go.mod` must ONLY require `golang.org/x/sys` and `golang.org/x/term` (zero `charmbracelet/*` or `charm.land/*` imports anywhere in the root module).
+   - `gfx/`, `clock/`, `cache/`, `layout/`, and `theme/` must remain **100% pure Go standard library** (zero third-party imports).
+2. **Zero Package-Level Mutable Globals**: Never introduce global active themes, global clocks, global caches, or global registries. State belongs to `Program`, `Model`, `Registry`, or component structs.
+3. **Parallel-Safe Tests**: Every unit and integration test must call `t.Parallel()` and pass under `go test -race`.
+4. **Cross-Platform Build Parity**: All packages (including `term/tty_unix.go` and `term/tty_windows.go`) must compile and vet cleanly for both Linux/Unix and `GOOS=windows GOARCH=amd64`.
+5. **Zero-Alloc Hot Paths**: Keep `gfx.Diff`, `gfx.Compositor`, `gfx.ApplyGlassRect`, `clock.TickDelay`, `clock.Curve.Eval`, `cache.BlockCache.Lookup`, and `cache.Coalescer` allocation-free (`0 B/op`, `0 allocs/op`) on steady-state frames.
+6. **No Idle Ticks**: When `pulse.View.LiveClock == false`, `Program` and `testkit.Harness` must arm **0** ticks and cancel any armed tick timer.
+7. **Scratch Files Excluded**: `tmp.md` is git-ignored; never commit scratch notes or temporary generator scripts.
+
+---
+
+## 3. Architecture & Package Map
+
+### Dependency Graph
+
+```text
+                    ┌──────────────────────────────────────────┐
+                    │              examples/demo               │
+                    └───────┬────────────────────┬─────────────┘
+                            ▼                    ▼
+                     ┌─────────────┐      ┌─────────────┐
+                     │   widget/   │      │  testkit/   │
+                     └──────┬──────┘      └──────┬──────┘
+                            └─────────┬──────────┘
+                                      ▼
+                            ┌───────────────────┐
+                            │   pulse (root)    │
+                            └──┬──┬──┬──┬──┬──┬─┘
+           ┌───────────────────┘  │  │  │  │  └──────────────────┐
+           ▼          ▼           ▼  │  ▼  ▼                     ▼
+      ┌─────────┐ ┌───────┐ ┌───────┐│┌────────┐ ┌────────┐ ┌────────┐
+      │  term/  │ │ gfx/  │ │clock/ │││layout/ │ │ theme/ │ │ cache/ │
+      └────▲────┘ └───────┘ └───────┘│└────────┘ └────────┘ └────────┘
+           │  (x/sys, x/term)        │ (all 5 above: 100% Go stdlib)
+           │                         └───────────────────────────┘
+      ┌────┴──────────────────────┐
+      │ backend/uv/ (sub-module)  │  (isolated go.mod; optional Ultraviolet)
+      └───────────────────────────┘
+```
+
+### Package Inventory
+
+| Package | Path | Deps | Responsibility |
+|---|---|---|---|
+| `pulse` | `./*.go` | internal + stdlib | MVU `Model`/`Component`/`View`, `Program`, `FrameContext`, `Msg`/`Cmd` (`Batch`/`Sequence`/`Quit`), `OverlayStack`, `InputGrace`, `FocusRouter`, `KeyMap`, `Stream`/`CoalescedStream`. |
+| `term` | `./term/` | `x/sys`, `x/term` | `Backend` interface, `TTYBackend` (Unix raw+`SIGWINCH` / Windows VT console), `MemoryBackend`, streaming `InputDecoder` (UTF-8, CSI/SS3, SGR mouse, bracketed paste), `Caps` (`NO_COLOR` > `CLICOLOR_FORCE`), `MotionPolicy` (`off` > `reduced` > `auto`). |
+| `gfx` | `./gfx/` | stdlib only | Unicode display width (`RuneWidth`/`StringWidth`), `Color`/`Style`/CIELAB `LerpLAB`/`Blend1D`, 2D `Buffer` + clipped `SubView` with wide-rune overlap repair, minimal ANSI `Diff` (Mode 2026 sync output), Z-sorted `Compositor`, Liquid Glass materiality (`gfx/glass.go`). |
+| `clock` | `./clock/` | stdlib only | 20 FPS `Controller` (epoch/seq validation, no-idle-tick, 2s lost-tick recovery), pure clock math (`TickIndex`/`Frame`/`TickDelay`), visual effects (`ShimmerRuns`, `ScrambleRow`, `Ellipsis`, `AdvanceReveal`), Fluent cubic-bezier `Curve` & `Transition`. |
+| `cache` | `./cache/` | stdlib only | Generic value-keyed `BlockCache[K comparable, V any]` with independent `Groups` map, `Reset(width)` vs `Invalidate()`, and `Coalescer` dirty-flag batching. |
+| `layout` | `./layout/` | stdlib only | Integer `Rect` (`Empty`/`Inset`/`Contains`), responsive `Breakpoint` (`DefaultBreakpoint = {120, 30}`) + `EpochTracker`, exact integer water-filling `SplitRow`/`SplitCol` (`Spec`: `Fixed`/`Flex`/`Min`/`Max`). |
+| `theme` | `./theme/` | stdlib only | Immutable `Theme` value (28 semantic `Tokens` + `Overrides`/`SyntaxColors`), `Color{R, G, B uint8, Set bool}` (distinguishes `#000000` from unset), WCAG `ContrastRatio`/`BadgeInk`, `ParseJSONOverride`, thread-safe non-global `Registry`, 5 built-in themes. |
+| `widget` | `./widget/` | internal + stdlib | Starter components: `Text` (`TruncateToWidth`/`WrapText`), `Spinner`/`StatusBar`, sequence-stamped `Toast`, `TextInput`, `FilterList`, cached `Viewport[K]`, `Modal`/`ApprovalModal` (Liquid Glass + `PriorityPreempt` + `InputGrace`), two-band `DiffView`. |
+| `testkit` | `./testkit/` | internal + stdlib | Headless `Harness` with virtual `gfx.Buffer`, fake clock `Advance(d)`, `Send`/`SendKey`/`PressKey`/`Type`/`Paste`/`Resize`/`SetTheme`, `DrainCmds`, ANSI diff capture, `AssertContains`/`AssertNotContains`. |
+| `main` | `./examples/demo/` | internal + stdlib | Runnable Perrin-inspired showcase (`go run ./examples/demo`) demonstrating responsive layout, cached transcript + collapsible group, two-band diff, streaming, `Ctrl+P` palette, `Ctrl+A` approval preemption, `Ctrl+T` theme cycling, `Ctrl+G` material cycling. |
+| `uv` | `./backend/uv/` | separate `go.mod` | Optional `github.com/charmbracelet/ultraviolet` adapter (`UVBackend` implementing `term.Backend`) isolated via `replace github.com/mevarx/Pulse => ../..`. |
+
+---
+
+## 4. Key Design Contracts
+
+### `pulse.OverlayStack` Priority Preemption (`overlay.go`)
+- Priorities: `PriorityNormal` < `PriorityModal` < `PriorityPreempt`.
+- `Overlay` interface: `ID() string`, `Priority() Priority`, `Update(msg Msg, ctx FrameContext) (Cmd, bool)`, `Render(ctx FrameContext, buf *gfx.Buffer)`.
+- Methods: `Push(Overlay) bool`, `Pop()`, `PopID(id)`, `Has(id)`, `HasPriority(p)`, `Top()`, `Empty()`, `Len()`, `All()`.
+- **Security invariant**: Pushing a `PriorityPreempt` overlay immediately clears all existing overlays with priority `< PriorityPreempt`. While any `PriorityPreempt` overlay is on the stack, `Push` rejects any non-preempt overlay (`returns false`).
+
+### `pulse.InputGrace` (`grace.go`)
+- Prevents accidental confirmation of a just-opened high-stakes prompt by in-flight keystrokes.
+- Defaults: `DefaultQuietWindow = 425 * time.Millisecond`, `DefaultMaxCap = 1500 * time.Millisecond`, `DefaultReopenSkip = 500 * time.Millisecond`.
+- Methods: `Open(id string, now time.Time)`, `Close(now time.Time)`, `Absorb(now time.Time) bool`, `Active(now time.Time) bool`.
+- Contract: While active, `Absorb(now)` drops keys and restarts `QuietWindow` from `now`, capped strictly at `openedAt + MaxCap`. Reopening the exact same non-empty `id` within `ReopenSkip` after `Close` skips grace. `InputGrace` **never approves** any action.
+
+### `pulse.FocusRouter` 5-Tier Precedence (`focus.go`)
+`FocusRouter.Route(msg KeyMsg, ctx FrameContext) (Cmd, bool)` dispatches keys strictly in this order:
+1. **Invariant keys** (`RegisterInvariant`, e.g. `"ctrl+c"`): routed to an active `PriorityPreempt` overlay first (**bypassing `InputGrace`**), otherwise to the invariant handler.
+2. **`PriorityPreempt` overlay**: checked against optional `SetPreemptGrace` (`InputGrace`); captures all non-invariant keys so nothing leaks underneath.
+3. **Always-global shortcuts** (`RegisterGlobal`, fallback `SetGlobalHandler`).
+4. **Top overlay** on `OverlayStack`: overlays with `Priority() >= PriorityModal` trap unhandled keys.
+5. **Focused pane** (`RegisterPane`, `UnregisterPane`, `Focus`, `SetFocus`, `Cycle`, `Panes`).
+
+### `clock.Controller` & Fluent Easing (`clock/clock.go`, `clock/effects.go`, `clock/easing.go`)
+- Constants: `DefaultFPS = 20`, `DefaultInterval = 50 * time.Millisecond`, `StaticRefresh = time.Second`, `LostTickAfter = 2 * time.Second`, `TickSlack = time.Microsecond`.
+- `Controller` (zero value ready):
+  - `Arm(now, live, animated) (delay, Tick, ok)`: returns `ok=false` when `!live` (no-idle-tick invariant) or when an armed tick is younger than `LostTickAfter`; past `LostTickAfter` it supersedes `Seq` for lost-tick recovery; uses `DefaultInterval` when `animated`, else `StaticRefresh`.
+  - `Accept(t Tick) bool`: rejects stale `Epoch`, stale `Seq`, or duplicate deliveries; clears `Armed` and updates `LastTickAt`.
+  - `BumpEpoch()`: invalidates all in-flight ticks from earlier states/turns.
+- Pure math & motion: `NormalizeInterval`, `TickIndex`, `Frame`, `TickDelay`, `ShimmerTier`/`ShimmerRuns`, `ScrambleBirthStep`/`ScrambleRow` (10 pre-rendered const frames, `.` birth glyph, static frame-0 fallback), `Ellipsis` (width-3 padded when `hasSuffix`), `RevealStep` (`max(3, (backlog+7)/8)`), `AdvanceReveal`, `RevealPrefix`.
+- Fluent cubic-bezier easing (`clock/easing.go`): `Curve` (`CubicBezier(x1, y1, x2, y2)`, 0-alloc `Eval(t)` clamped `[0, 1]`), Winmarchy presets `FluentOut = (0.16, 1.0, 0.3, 1.0)`, `FluentInOut = (0.4, 0.0, 0.2, 1.0)`, `FluentSnap = (0.22, 1.0, 0.36, 1.0)`, and `Transition` (`Start`, `Value`, `Done` — snaps immediately to `1.0` / `true` when `!animated`).
+
+### `cache.BlockCache` & `cache.Coalescer` (`cache/block.go`, `cache/coalescer.go`)
+- `BlockCache[K comparable, V any]` (zero value ready):
+  - Per-index child slots (`Lookup`, `Store`, `EnsureSlot`) plus an **independent** `Groups map[int]Entry[K, V]` (`LookupGroup`, `StoreGroup`) so collapsing a group never evicts expanded child entries.
+  - **Width vs. Epoch invalidation**: `Reset(width)` is a no-op if `width == c.Width()` and clears entries + updates `Width()` when width changes. `Invalidate()` unconditionally clears slots and groups **without** modifying `Width()` (use on `ThemeEpoch` / `LayoutEpoch` changes).
+  - `Trim(n)` discards slots and groups `>= n`; `Renders()` exposes cumulative store count as a test seam.
+- `Coalescer`: `MarkDirty()`, `Dirty()`, `Flush(fn)` (runs `fn` only if dirty, clears dirty before calling `fn`), `FlushNow(fn)` (immediate discrete flush, clears dirty), `Flushes()`.
+
+### `gfx` Buffer, Diff, Compositor & Liquid Glass (`gfx/`)
+- **Wide-rune safety** (`gfx/buffer.go`): `Cell{Rune, Width, Style}` uses `Width == 0` for the trailing continuation cell of a width-2 CJK/emoji rune. Overwriting either half automatically clears its orphan partner half. `SubView` (`buf.Sub(x, y, w, h)`) strictly clips all draws and wide runes.
+- **Minimal Diff** (`gfx/diff.go`): `Diff(prev, curr, dst, DiffOpts{SyncOutput, TrueColor, NoColor})` skips unchanged cells and continuation cells, elides redundant CUP/SGR codes, emits 0 bytes on no-op frames, and wraps non-empty updates in `\x1b[?2026h`…`\x1b[?2026l` when `SyncOutput` is true.
+- **Liquid Glass Materiality** (`gfx/glass.go`, `gfx/compositor.go`):
+  - 4 materials (`gfx.Material`): `MaterialSolid`, `MaterialClear`, `MaterialBlurred`, `MaterialGlass` (`DefaultGlassOpts(mat, tint, accent, dark)`).
+  - `ApplyShadow`: soft 2-col right + 1-row bottom multiplicative darkening preserving underlying runes.
+  - `ApplyGlassRect`: luminance-adaptive CIELAB tinting, vibrancy lift (`1.30`), top-to-bottom vertical sheen, deterministic triangular monochrome frost grain, and softened backdrop glyphs.
+  - `DrawGlassBorder`: Winmarchy/Tahoe optical border physics (`L = normalize(-0.55, -0.83)` dot outward normal + Tahoe TL/BR > TR/BL diagonal corner-light + `AccentColor` bezel prism).
+  - **`Layer.Glass` & `blitOverGlass` transparency rule**: When `Layer.Glass != nil`, `Compositor.Compose` runs `ApplyShadow` → `ApplyGlassRect` → `DrawGlassBorder` → `blitOverGlass`. Cells matching `cell.Rune == 0 || (cell.Rune == ' ' && cell.Style.IsZero())` are **transparent** (letting frosted backdrop and border shine through). Styled cells with `Bg.Kind == ColorNone` (including spaces inside multi-word styled strings) overwrite underlying runes cleanly and inherit the frosted glass `Bg` per cell.
+
+### `theme.Theme` & `theme.Registry` (`theme/theme.go`, `theme/builtin.go`, `theme/winmarchy.go`)
+- `theme.Color{R, G, B uint8, Set bool}` implements `image/color.Color` and distinguishes pure black (`#000000`, `Set: true`) from unset zero values (`Set: false`). Convert to `gfx.Color` via `FrameContext.Color(c)` (which also honors `Caps.NoColor`).
+- `Tokens` defines 28 semantic roles validated by `Theme.MissingTokens()`. `Overrides` + `SyntaxColors` hold derived/overridable component tokens resolved by `Theme.Resolve()`.
+- `BadgeInk(darkInk, lightInk, fill)` picks the higher WCAG 2.1 `ContrastRatio`.
+- `ParseJSONOverride(base, data)` overlays partial JSON definitions onto `base` and bumps `Epoch` by 1.
+- 5 complete built-in themes (zero missing tokens, verified WCAG contrast) registered in `NewRegistry()`: `Midnight()` (`"midnight"`), `OLEDMono()` (`"oled-mono"`), `Dawn()` (`"dawn"`, `Light: true`), `Halo()` (`"halo"`, `"Winmarchy Halo"`), and `Sumi()` (`"sumi"`, `"Sumi Ink"`).
+
+---
+
+## 5. How to Build with Pulse
+
+### Minimal `pulse.Model` & `Program`
+
+```go
+package main
+
+import (
+	"context"
+	"log"
+
+	pulse "github.com/mevarx/Pulse"
+	"github.com/mevarx/Pulse/gfx"
+	"github.com/mevarx/Pulse/term"
+	"github.com/mevarx/Pulse/theme"
+)
+
+type App struct{ count int }
+
+func (a *App) Init() pulse.Cmd { return nil }
+
+func (a *App) Update(msg pulse.Msg, ctx pulse.FrameContext) (pulse.Model, pulse.Cmd) {
+	if km, ok := msg.(pulse.KeyMsg); ok {
+		switch km.String() {
+		case "ctrl+c", "q":
+			return a, pulse.Quit()
+		case "space", "enter":
+			a.count++
+		}
+	}
+	return a, nil
+}
+
+func (a *App) View(ctx pulse.FrameContext) pulse.View {
+	buf := gfx.NewBuffer(ctx.Width, ctx.Height)
+	st := ctx.Style(ctx.Theme.Tokens.FgBase, ctx.Theme.Tokens.BgBase)
+	buf.Clear(st)
+	buf.WriteString(2, 1, "Pulse App — press Space to increment, q to quit", st.Bold())
+	return pulse.View{
+		Root:           buf,
+		AltScreen:      true,
+		MouseMode:      term.MouseClick,
+		BracketedPaste: true,
+		Background:     ctx.Theme.Tokens.BgBase,
+		LiveClock:      false, // Zero ticks when idle!
+	}
+}
+
+func main() {
+	prog := pulse.NewProgram(&App{}, pulse.WithTheme(theme.Halo()))
+	if err := prog.Run(context.Background()); err != nil {
+		log.Fatal(err)
+	}
+}
+```
+
+### Adding a Cached `widget.Viewport` Component
+
+```go
+type blockKey struct {
+	ID      int
+	Version int
+}
+
+vp := widget.NewViewport[blockKey]()
+vp.SetItems([]widget.ViewportItem[blockKey]{
+	{
+		Key:     blockKey{ID: 1, Version: 1},
+		GroupID: "tools",
+		Render: func(ctx pulse.FrameContext, width int) *gfx.Buffer {
+			b := gfx.NewBuffer(width, 1)
+			b.WriteString(0, 0, "Read gfx/glass.go", ctx.Style(ctx.Theme.Tokens.FgBase, ctx.Theme.Tokens.BgBase))
+			return b
+		},
+	},
+})
+// Forward mouse wheel & scroll keys in Update:
+vp.Update(msg, ctx)
+// Render into a sub-buffer; automatically calls Reset(width) and Invalidate() on ThemeEpoch/LayoutEpoch bumps:
+vp.Render(ctx, contentBuf)
+// Collapse/expand without evicting child slots:
+vp.ToggleGroup("tools")
+```
+
+### Adding a `PriorityPreempt` Overlay with `InputGrace`
+
+```go
+// Construct at open time (arms InputGrace 425ms quiet / 1500ms cap; defaults to MaterialGlass & Deny):
+modal := widget.NewApprovalModal("approve-cmd", "Confirm Action", "Run `rm -rf build/`?", ctx.Now)
+modal.OnDecision = func(d widget.ApprovalDecision) pulse.Cmd {
+	overlays.PopID("approve-cmd")
+	return nil
+}
+// Pushing PriorityPreempt drops any open PriorityNormal/PriorityModal overlays and blocks new ones:
+overlays.Push(modal)
+
+// In View(ctx), emit modal.Layer(...) into pulse.View.Layers (with DimBackdrop + Glass):
+layers := []gfx.Layer{modal.Layer(ctx, ctx.Width, ctx.Height, 100)}
+```
+
+### Live Theme & Surface Material Switching
+
+```go
+// Switch theme without globals — return a Cmd emitting ThemeChangedMsg (or call prog.SetTheme(next)):
+reg := theme.NewRegistry() // midnight, oled-mono, dawn, halo, sumi
+nextTheme, _ := reg.Get("sumi")
+cmd := func() pulse.Msg { return pulse.ThemeChangedMsg{Theme: nextTheme} }
+
+// Switch Liquid Glass material on any widget.Modal or widget.ApprovalModal:
+m := widget.NewModal("Command Palette", 60, 16)
+m.Material = gfx.MaterialGlass // or MaterialBlurred, MaterialClear, MaterialSolid
+layer := m.Layer(ctx, ctx.Width, ctx.Height, 50, func(ctx pulse.FrameContext, inner gfx.SubView) {
+	// Use transparent Bg (theme.Color{}) so frosted glass shines behind text!
+	inner.WriteString(1, 0, "Select action", ctx.Style(ctx.Theme.Tokens.FgBase, theme.Color{}))
+})
+```
+
+### Headless Testing with `testkit.Harness`
+
+```go
+func TestAppFlow(t *testing.T) {
+	t.Parallel()
+
+	h := testkit.New(&App{}, 120, 32, testkit.WithTheme(theme.Halo()))
+	h.AssertContains(t, "Pulse App")
+
+	// Verify idle zero-tick invariant:
+	h.Advance(5 * time.Second)
+	if h.TicksDelivered() != 0 {
+		t.Fatalf("expected 0 idle ticks, got %d", h.TicksDelivered())
+	}
+
+	// Verify responsive resize across 120x30 breakpoint and live theme switching:
+	h.Resize(100, 26) // bumps LayoutEpoch, Compact=true
+	h.SetTheme(theme.Dawn()) // bumps ThemeEpoch
+	h.SendKey(term.KeyEvent{Key: term.KeyRune, Rune: 'q'})
+	if !h.Quit() {
+		t.Fatal("expected QuitMsg")
+	}
+}
+```
+
+### Opting Into the Isolated Ultraviolet Backend (`backend/uv`)
+
+In your own application's `go.mod`, add `github.com/mevarx/Pulse/backend/uv` and pass `uv.New()` via `pulse.WithBackend`:
+
+```go
+import (
+	pulse "github.com/mevarx/Pulse"
+	uv "github.com/mevarx/Pulse/backend/uv"
+)
+
+prog := pulse.NewProgram(model, pulse.WithBackend(uv.New()))
+```
+
+---
+
+## 6. Verification Commands
+
+Run these from `/home/varx/Projects/Pulse` before considering any change complete:
+
+```bash
+# 1. Full race-detector test suite across all 10 root packages
+go test -race -count=1 ./...
+
+# 2. Static analysis
+go vet ./...
+
+# 3. Windows VT cross-compilation check
+GOOS=windows GOARCH=amd64 go build ./...
+GOOS=windows GOARCH=amd64 go vet ./...
+
+# 4. Input decoder fuzzing
+go test -fuzz=FuzzDecodeInput -fuzztime=3s ./term/...
+
+# 5. Performance & zero-alloc benchmarks
+go test -bench=. -benchmem -run='^$' ./gfx/... ./clock/... ./cache/...
+
+# 6. Verify pure-stdlib isolation of core packages (no external imports)
+go list -f '{{.ImportPath}}: {{.Imports}}' ./gfx ./clock ./cache ./layout ./theme
+
+# 7. Isolated Ultraviolet sub-module verification
+(cd backend/uv && go test -race -count=1 ./... && go vet ./... && GOOS=windows GOARCH=amd64 go build ./...)
+```

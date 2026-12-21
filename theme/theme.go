@@ -470,13 +470,14 @@ type Registry struct {
 }
 
 // NewRegistry returns a new Registry pre-populated with the built-in themes
-// (midnight, oled-mono, dawn).
+// (midnight, oled-mono, dawn, halo, sumi).
 func NewRegistry() *Registry {
+	builtins := BuiltinThemes()
 	r := &Registry{
-		themes: make(map[string]Theme, 3),
-		order:  make([]string, 0, 3),
+		themes: make(map[string]Theme, len(builtins)),
+		order:  make([]string, 0, len(builtins)),
 	}
-	for _, t := range BuiltinThemes() {
+	for _, t := range builtins {
 		_ = r.Register(t)
 	}
 	return r

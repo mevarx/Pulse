@@ -108,8 +108,8 @@ func TestBuiltinThemesCompleteAndHighContrast(t *testing.T) {
 	t.Parallel()
 
 	themes := BuiltinThemes()
-	if len(themes) != 3 {
-		t.Fatalf("len(BuiltinThemes()) = %d, want 3", len(themes))
+	if len(themes) != 5 {
+		t.Fatalf("len(BuiltinThemes()) = %d, want 5", len(themes))
 	}
 
 	for _, th := range themes {
@@ -125,6 +125,13 @@ func TestBuiltinThemesCompleteAndHighContrast(t *testing.T) {
 		if cr := ContrastRatio(th.Tokens.OnPrimary, th.Tokens.Primary); cr < 4.5 {
 			t.Fatalf("theme %q OnPrimary/Primary contrast = %.2f, want >= 4.5", th.Name, cr)
 		}
+		// Verify BadgeInk picks high-contrast ink on Primary and Error fills.
+		for _, fill := range []Color{th.Tokens.Primary, th.Tokens.Error} {
+			ink := BadgeInk(th.Overrides.BadgeDarkInk, th.Overrides.BadgeLightInk, fill)
+			if cr := ContrastRatio(ink, fill); cr < 4.5 {
+				t.Fatalf("theme %q BadgeInk contrast on %v = %.2f, want >= 4.5", th.Name, fill, cr)
+			}
+		}
 	}
 
 	if OLEDMono().Tokens.BgBase != MustHex("#000000") {
@@ -133,8 +140,30 @@ func TestBuiltinThemesCompleteAndHighContrast(t *testing.T) {
 	if !Dawn().Light {
 		t.Fatal("dawn must have Light=true")
 	}
-	if Midnight().Light || OLEDMono().Light {
-		t.Fatal("midnight and oled-mono must have Light=false")
+	if Midnight().Light || OLEDMono().Light || Halo().Light || Sumi().Light {
+		t.Fatal("midnight, oled-mono, halo, and sumi must have Light=false")
+	}
+
+	// Verify exact Winmarchy Halo & Sumi anchor tokens.
+	halo := Halo()
+	if halo.Name != "halo" || halo.Label != "Winmarchy Halo" ||
+		halo.Tokens.BgBase != MustHex("#090a0d") ||
+		halo.Tokens.BgSurface != MustHex("#1f2b3d") ||
+		halo.Tokens.Primary != MustHex("#9cc5f8") ||
+		halo.Tokens.Accent != MustHex("#7ec4cf") {
+		t.Fatalf("Halo() tokens mismatch: %+v", halo)
+	}
+
+	sumi := Sumi()
+	if sumi.Name != "sumi" || sumi.Label != "Sumi Ink" ||
+		sumi.Tokens.BgBase != MustHex("#020202") ||
+		sumi.Tokens.BgSurface != MustHex("#2b3030") ||
+		sumi.Tokens.Primary != MustHex("#a1cebc") ||
+		sumi.Tokens.Error != MustHex("#fef9ea") {
+		t.Fatalf("Sumi() tokens mismatch: %+v", sumi)
+	}
+	if ink := BadgeInk(sumi.Overrides.BadgeDarkInk, sumi.Overrides.BadgeLightInk, sumi.Tokens.Error); ink != sumi.Overrides.BadgeDarkInk {
+		t.Fatalf("Sumi BadgeInk on bright Error = %v, want dark ink %v", ink, sumi.Overrides.BadgeDarkInk)
 	}
 }
 
@@ -231,8 +260,19 @@ func TestRegistryIsolationAndConcurrency(t *testing.T) {
 	r2 := NewRegistry()
 
 	list := r1.List()
-	if len(list) != 3 || list[0].Name != "midnight" || list[1].Name != "oled-mono" || list[2].Name != "dawn" {
+	if len(list) != 5 ||
+		list[0].Name != "midnight" ||
+		list[1].Name != "oled-mono" ||
+		list[2].Name != "dawn" ||
+		list[3].Name != "halo" ||
+		list[4].Name != "sumi" {
 		t.Fatalf("unexpected default registry list: %+v", list)
+	}
+	if got, ok := r1.Get("halo"); !ok || got.Label != "Winmarchy Halo" {
+		t.Fatalf("Get(halo) = (%+v, %v)", got, ok)
+	}
+	if got, ok := r1.Get("sumi"); !ok || got.Label != "Sumi Ink" {
+		t.Fatalf("Get(sumi) = (%+v, %v)", got, ok)
 	}
 
 	// Case-insensitive lookup.

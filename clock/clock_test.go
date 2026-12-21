@@ -442,6 +442,94 @@ func TestRevealPacer(t *testing.T) {
 	}
 }
 
+func TestFluentEasingAndTransition(t *testing.T) {
+	t.Parallel()
+
+	curves := []struct {
+		name string
+		c    Curve
+	}{
+		{"FluentOut", FluentOut},
+		{"FluentInOut", FluentInOut},
+		{"FluentSnap", FluentSnap},
+		{"Linear", CubicBezier(0, 0, 1, 1)},
+	}
+
+	for _, tc := range curves {
+		// Boundary clamping at <= 0 and >= 1.
+		if got := tc.c.Eval(-0.5); got != 0 {
+			t.Fatalf("%s.Eval(-0.5) = %v, want 0", tc.name, got)
+		}
+		if got := tc.c.Eval(0); got != 0 {
+			t.Fatalf("%s.Eval(0) = %v, want 0", tc.name, got)
+		}
+		if got := tc.c.Eval(1); got != 1 {
+			t.Fatalf("%s.Eval(1) = %v, want 1", tc.name, got)
+		}
+		if got := tc.c.Eval(1.5); got != 1 {
+			t.Fatalf("%s.Eval(1.5) = %v, want 1", tc.name, got)
+		}
+
+		// Monotonically increasing across [0, 1].
+		prev := 0.0
+		for i := 1; i <= 100; i++ {
+			v := tc.c.Eval(float64(i) / 100.0)
+			if v < prev-1e-9 || v > 1.0+1e-9 {
+				t.Fatalf("%s.Eval(%.2f) = %v not monotonic (prev=%v)", tc.name, float64(i)/100.0, v, prev)
+			}
+			prev = v
+		}
+	}
+
+	// FluentOut and FluentSnap decelerate quickly (well above 0.5 at t=0.25).
+	if v := FluentOut.Eval(0.25); v <= 0.65 {
+		t.Fatalf("FluentOut.Eval(0.25) = %v, want > 0.65", v)
+	}
+	if v := FluentSnap.Eval(0.25); v <= 0.55 {
+		t.Fatalf("FluentSnap.Eval(0.25) = %v, want > 0.55", v)
+	}
+	// FluentInOut starts slower than FluentOut at t=0.2.
+	if FluentInOut.Eval(0.2) >= FluentOut.Eval(0.2) {
+		t.Fatalf("expected FluentInOut(0.2) < FluentOut(0.2): %v vs %v", FluentInOut.Eval(0.2), FluentOut.Eval(0.2))
+	}
+
+	// Transition behavior with animated=true vs reduced motion (animated=false).
+	var tr Transition
+	t0 := time.Unix(1700000000, 0)
+	if !tr.Done(t0, true) || tr.Value(t0, FluentOut, true) != 1.0 {
+		t.Fatal("unstarted Transition should be Done with Value=1.0")
+	}
+
+	tr.Start(t0, 200*time.Millisecond)
+	if tr.Done(t0, true) {
+		t.Fatal("started Transition should not be Done at t0")
+	}
+	if v := tr.Value(t0, FluentOut, true); v != 0.0 {
+		t.Fatalf("Value at t0 = %v, want 0", v)
+	}
+	if v := tr.Value(t0.Add(50*time.Millisecond), FluentOut, true); v <= 0 || v >= 1 {
+		t.Fatalf("Value at 25%% = %v, want in (0, 1)", v)
+	}
+	if !tr.Done(t0.Add(200*time.Millisecond), true) || tr.Value(t0.Add(200*time.Millisecond), FluentOut, true) != 1.0 {
+		t.Fatal("Transition should complete at t0+dur")
+	}
+
+	// Reduced motion (animated=false) snaps immediately to 1.0 and Done=true.
+	if v := tr.Value(t0.Add(10*time.Millisecond), FluentOut, false); v != 1.0 {
+		t.Fatalf("reduced-motion Value = %v, want 1.0", v)
+	}
+	if !tr.Done(t0.Add(10*time.Millisecond), false) {
+		t.Fatal("reduced-motion Done should be true immediately")
+	}
+}
+
+func BenchmarkCurveEval(b *testing.B) {
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		_ = FluentOut.Eval(0.37)
+	}
+}
+
 func BenchmarkShimmerRuns(b *testing.B) {
 	now := time.Date(2026, 12, 21, 10, 45, 0, 123456789, time.UTC)
 	label := "Generating response with tool calls"

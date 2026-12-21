@@ -6,9 +6,30 @@ It ships with a zero-allocation 2D cell buffer and minimal ANSI diff renderer, a
 
 ---
 
+## Showcase
+
+All screenshots below are rendered directly from live `120×32` `gfx.Buffer` captures of [`examples/demo`](examples/demo) via `testkit.Harness`:
+
+### Winmarchy Halo — `MaterialGlass` Command Palette
+*Frosted Liquid Glass surface (`ApplyGlassRect`), Tahoe TL/BR corner-light border (`DrawGlassBorder`), 2-col/1-row multiplicative drop shadow (`ApplyShadow`), and live `FilterList` over a cached transcript and two-band `DiffView`.*
+
+![Pulse demo — Winmarchy Halo theme with MaterialGlass Command Palette](assets/demo-halo-glass.png)
+
+### Sumi Ink — `PriorityPreempt` Approval Modal + `InputGrace`
+*High-stakes `ApprovalModal` (`PriorityPreempt`) with integrated 425 ms / 1500 ms `InputGrace`, Liquid Glass translucency over active streaming output, WCAG contrast-checked `Toast`, and 20 fps scramble/shimmer `StatusBar`.*
+
+![Pulse demo — Sumi Ink theme with PriorityPreempt ApprovalModal and InputGrace](assets/demo-sumi-approval.png)
+
+### Midnight — 20 fps Streaming Shimmer, Collapsible Group & Two-Band `DiffView`
+*Collapsed exploration group preserving expanded child cache slots (`cache.BlockCache`), two-band red/green unified diff tinting, and CIELAB gradient scramble + cosine shimmer animation (`LiveClock: false` when idle).*
+
+![Pulse demo — Midnight theme with 20 fps shimmer status bar, collapsed group, and DiffView](assets/demo-midnight-stream.png)
+
+---
+
 ## Core Features
 
-- **2D Cell Grid & Zero-Alloc Diff Renderer (`gfx`)**: Flat row-major cell grid with automatic wide CJK/emoji overlap repair, clipped `SubView` viewports, perceptual CIELAB `Blend1D` gradients, Z-ordered `Compositor` with cell-level backdrop dimming, and minimal CUP/SGR ANSI diffing wrapped in DEC mode 2026 synchronized output (`\x1b[?2026h`…`\x1b[?2026l`).
+- **2D Cell Grid, Liquid Glass Materiality & Zero-Alloc Diff Renderer (`gfx`)**: Flat row-major cell grid with automatic wide CJK/emoji overlap repair, clipped `SubView` viewports, perceptual CIELAB `Blend1D` gradients, Winmarchy-inspired **Liquid Glass materiality** (`MaterialGlass`, `MaterialBlurred`, `MaterialClear`, `MaterialSolid`, Tahoe TL/BR corner-light borders, multiplicative drop shadows, deterministic triangular frost grain, and transparent compositor blitting), and minimal CUP/SGR ANSI diffing wrapped in DEC mode 2026 synchronized output (`\x1b[?2026h`…`\x1b[?2026l`).
 - **Dual-Backend Architecture (`term` + `backend/uv`)**:
   - Default clean-room `term.TTYBackend` (Unix raw mode + `SIGWINCH`, Windows VT console mode, streaming UTF-8/CSI/SS3/SGR mouse/bracketed paste decoder, panic/SIGINT idempotent restore) with **zero Charm dependencies** in root `go.mod`.
   - Optional isolated [`backend/uv`](backend/uv) Go sub-module wrapping `github.com/charmbracelet/ultraviolet` behind the exact same `term.Backend` interface.
@@ -16,9 +37,9 @@ It ships with a zero-allocation 2D cell buffer and minimal ANSI diff renderer, a
   - **Priority Overlay Stack (`OverlayStack`)**: `PriorityPreempt` (e.g. approval dialogs) atomically clears lower overlays and blocks non-preempt pushes until resolved.
   - **Accidental-Input Protection (`InputGrace`)**: 425 ms quiet window / 1500 ms hard cap / 500 ms reopen skip absorbs burst keystrokes before an approval modal accepts input.
   - **5-Tier `FocusRouter`**: Explicit deterministic precedence (`invariant keys` → `PriorityPreempt + InputGrace` → `global shortcuts` → `top overlay` → `focused pane`).
-- **Unified 20 fps Clock (`clock`)**: Single epoch/sequence-validated timer with a strict **zero-idle-tick invariant** (`LiveClock: false` arms zero timers), 2 s lost-tick recovery, reduced-motion fallback (1 s cadence / static frames), plus shimmer, scramble, and reveal-pacer effects.
+- **Unified 20 fps Clock & Fluent Easing (`clock`)**: Single epoch/sequence-validated timer with a strict **zero-idle-tick invariant** (`LiveClock: false` arms zero timers), 2 s lost-tick recovery, reduced-motion fallback (1 s cadence / static frames), pure-Go 0-alloc **Fluent cubic-bezier easing** (`FluentOut`, `FluentInOut`, `FluentSnap` + `Transition`), plus shimmer, scramble, and reveal-pacer effects.
 - **Value-Equality Caching & Coalescing (`cache`)**: Generic `BlockCache[K, V]` separating width-epoch `Reset(width)` from theme/layout `Invalidate()` with independent group slots so collapsing a group never evicts child entries, plus a dirty-flag `Coalescer`.
-- **Non-Global Resolved Themes (`theme`)**: Immutable `Theme` values with 28 semantic tokens, WCAG contrast-checked `BadgeInk`, JSON overrides that bump `ThemeEpoch`, instance-scoped `Registry`, and built-in `midnight`, `oled-mono`, and `dawn` themes.
+- **Non-Global Resolved Themes (`theme`)**: Immutable `Theme` values with 28 semantic tokens, WCAG contrast-checked `BadgeInk`, JSON overrides that bump `ThemeEpoch`, instance-scoped `Registry`, and 5 built-in themes including Winmarchy's **`halo`** and **`sumi`** alongside `midnight`, `oled-mono`, and `dawn`.
 - **Responsive Layout & Widgets (`layout`, `widget`)**: Exact integer `SplitRow`/`SplitCol` constraint solver, compact/wide `EpochTracker` (`120×30` default breakpoint), and composable widgets (`Text`, `Spinner`, `StatusBar`, `Toast`, `TextInput`, `FilterList`, `Viewport`, `Modal`, `ApprovalModal`, `DiffView`).
 - **Headless Test Harness (`testkit`)**: Synchronous virtual-terminal `Harness` with controllable fake clock (`Advance`), key/paste/resize/theme injection, `PlainText()` golden snapshots, and zero-idle-tick assertions.
 
@@ -30,11 +51,11 @@ It ships with a zero-allocation 2D cell buffer and minimal ANSI diff renderer, a
 github.com/mevarx/Pulse (root go.mod: stdlib + x/sys + x/term ONLY)
 ├── pulse (root)     MVU Program, FrameContext, OverlayStack, InputGrace, FocusRouter, KeyMap, Stream
 ├── term/            Backend interface, TTYBackend (Unix/Windows), MemoryBackend, InputDecoder, Caps
-├── gfx/             2D Cell Buffer, SubView, Unicode Width, Style/CIELAB Blend1D, Diff, Compositor
-├── clock/           20 fps Controller (no-idle-tick, Epoch/Seq, lost-tick recovery), Shimmer/Scramble/Reveal
+├── gfx/             2D Cell Buffer, SubView, Unicode Width, Style/CIELAB Blend1D, Liquid Glass, Diff, Compositor
+├── clock/           20 fps Controller (no-idle-tick, Epoch/Seq), Fluent cubic-bezier easing, Shimmer/Scramble/Reveal
 ├── cache/           Generic BlockCache[K, V] (width vs theme epoch, group slots), Coalescer
 ├── layout/          Rect, Breakpoint/EpochTracker, exact integer SplitRow/SplitCol constraint solver
-├── theme/           Immutable Theme & 28 semantic Tokens, WCAG BadgeInk, JSON overrides, Registry
+├── theme/           Immutable Theme & 28 semantic Tokens, WCAG BadgeInk, JSON overrides, Registry (halo/sumi/midnight/oled-mono/dawn)
 ├── widget/          Text, Spinner, StatusBar, Toast, TextInput, FilterList, Viewport, Modal, ApprovalModal, DiffView
 ├── testkit/         Headless virtual-terminal Harness with fake clock & assertions
 ├── examples/demo/   Runnable Perrin-inspired agent harness demo + headless test suite
@@ -56,7 +77,10 @@ Measured on Linux `amd64` (12th Gen Intel Core i5-12450HX):
 | `gfx.BenchmarkDiffSingleCell` (120×40) | 33.8 µs | 0 B | 0 |
 | `gfx.BenchmarkDiffFullFrame` (120×40) | 165.0 µs | 0 B | 0 |
 | `gfx.BenchmarkCompositor` (120×40, 3 layers + dim) | 99.0 µs | 0 B | 0 |
+| `gfx.BenchmarkApplyGlassRect` (Liquid Glass surface) | 434 µs | 0 B | 0 |
+| `gfx.BenchmarkCompositorGlass` (glass + shadow + border + blit) | 527 µs | 0 B | 0 |
 | `clock.BenchmarkTickDelay` | 2.4 ns | 0 B | 0 |
+| `clock.BenchmarkCurveEval` (Fluent cubic-bezier) | 21.7 ns | 0 B | 0 |
 | `clock.BenchmarkAdvanceReveal` | 175 ns | 0 B | 0 |
 | `clock.BenchmarkShimmerRuns` | 444 ns | 128 B | 1 |
 | `cache.BenchmarkBlockCacheLookupHit` | 0.12 ns | 0 B | 0 |
@@ -127,6 +151,8 @@ func main() {
 ```bash
 go run ./examples/demo
 ```
+
+In the demo, press `Ctrl+P` for the frosted Command Palette, `Ctrl+A` for the `PriorityPreempt` Approval Modal, `Ctrl+G` to cycle surface materials live (`glass` → `blurred` → `clear` → `solid`), `Ctrl+T` to cycle themes (`halo` → `sumi` → `midnight` → `oled-mono` → `dawn`), `Ctrl+S` to simulate 20 fps token streaming, and `Ctrl+B` / `Space` for sidebar and collapsible group toggles.
 
 ### Run Tests & Benchmarks
 
