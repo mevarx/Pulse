@@ -32,11 +32,6 @@ All visuals below are rendered directly from live `120×32` `gfx.Buffer` capture
 
 ![Pulse demo — Dawn light theme with airy MaterialGlass modal, Markdown, Tree, and TextArea](assets/demo-dawn-light.png)
 
-### TUI Art & Dithering — `2×3` Sextant Plasma, Animated Blue Noise & `2×4` Braille HD
-*Captured from [`examples/artdemo`](examples/artdemo): extruded 3D `BannerShadow` logo, temporally animated **Blue Noise 16×16** dithered `2W×3H` `SextantCanvas` plasma, **3×3 frosted-blur** `MaterialGlass` Dither Inspector with `braille-hd` (`2W×4H` dual-color) radial preview, animated `SWATCH` / `RAMP` dither bars, `BRAILLE` area-fill `Sparkline`, and keycap footer — all pure Go stdlib with `0 B/op` hot paths.*
-
-![Pulse artdemo — Midnight theme with 3D BannerShadow, 2x3 Sextant Blue Noise plasma, 3x3 frosted glass inspector, and braille-hd radial preview](assets/demo-art-dither.png)
-
 ### `4×8` Shape-Matching ASCII & Animations — Backlit Silhouette & Metaballs
 *High-detail shape-matched ASCII rendered via [`gfx/ascii_shape.go`](gfx/ascii_shape.go) using `4×8` supersampling, clean `ShapeCharsetPro`, and calibrated 6D internal + external sampling-circle vectors weighted by density and directional edge gradients, plus pure-stdlib animated GIF & procedural playback via [`widget.ASCIIPlayer`](widget/ascii_player.go).*
 
