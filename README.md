@@ -1,8 +1,17 @@
+<div align="center">
+
 # Pulse
 
 [![CI](https://github.com/mevarx/Pulse/actions/workflows/ci.yml/badge.svg)](https://github.com/mevarx/Pulse/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/mevarx/Pulse?style=flat&color=ff7b54&label=release)](https://github.com/mevarx/Pulse/releases)
+[![Go Version](https://img.shields.io/github/go-mod/go-version/mevarx/Pulse?style=flat&color=4ade80)](https://go.dev/dl/)
+[![Go Reference](https://pkg.go.dev/badge/github.com/mevarx/Pulse.svg)](https://pkg.go.dev/github.com/mevarx/Pulse)
+[![Zero Charm Deps](https://img.shields.io/badge/deps-stdlib%20%2B%20x%2Fsys%20%2B%20x%2Fterm-c084fc?style=flat)](#architecture)
+[![License](https://img.shields.io/badge/license-MITNC--1.0-fbbf24?style=flat)](LICENSE)
 
-A clean-room Go TUI framework with a zero-allocation 2D cell buffer, minimal DEC 2026 diff renderer, Liquid Glass overlays, deterministic 20 fps clock (`0` idle ticks), and **zero Charm dependencies** in the root module (`stdlib` + `golang.org/x/sys` + `golang.org/x/term`).
+A clean-room Go TUI framework with a zero-allocation 2D cell buffer, minimal DEC 2026 diff renderer, Liquid Glass overlays, deterministic 20 fps clock (`0` idle ticks), and **zero Charm dependencies** in the root module.
+
+</div>
 
 ---
 
