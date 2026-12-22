@@ -32,24 +32,29 @@ All visuals below are rendered directly from live `120×32` `gfx.Buffer` capture
 
 ![Pulse demo — Dawn light theme with airy MaterialGlass modal, Markdown, Tree, and TextArea](assets/demo-dawn-light.png)
 
-### TUI Art & Dithering — Blue Noise, 3×3 Frosted Glass & 3D Shadow Banner
-*Captured from [`examples/artdemo`](examples/artdemo): extruded 3D `BannerShadow` logo, live **Blue Noise 16×16** dithered `W×2H` `HalfBlockCanvas` plasma, **3×3 frosted-blur** `MaterialGlass` Dither Inspector with theme-quantized `ImageView` radial preview, `BRAILLE` area-fill `Sparkline`, and keycap footer — all pure Go stdlib with `0 B/op` hot paths.*
+### TUI Art & Dithering — `2×3` Sextant Plasma, Animated Blue Noise & `2×4` Braille HD
+*Captured from [`examples/artdemo`](examples/artdemo): extruded 3D `BannerShadow` logo, temporally animated **Blue Noise 16×16** dithered `2W×3H` `SextantCanvas` plasma, **3×3 frosted-blur** `MaterialGlass` Dither Inspector with `braille-hd` (`2W×4H` dual-color) radial preview, animated `SWATCH` / `RAMP` dither bars, `BRAILLE` area-fill `Sparkline`, and keycap footer — all pure Go stdlib with `0 B/op` hot paths.*
 
-![Pulse artdemo — Midnight theme with 3D BannerShadow, Blue Noise 16x16 plasma, 3x3 frosted glass inspector, and Braille sparkline](assets/demo-art-dither.png)
+![Pulse artdemo — Midnight theme with 3D BannerShadow, 2x3 Sextant Blue Noise plasma, 3x3 frosted glass inspector, and braille-hd radial preview](assets/demo-art-dither.png)
 
-### 6D+10D Shape-Matching ASCII & Animations — Backlit Silhouette & Metaballs
-*High-contrast shape-matched ASCII rendered via [`gfx/ascii_shape.go`](gfx/ascii_shape.go) using calibrated 6D internal + external sampling-circle vectors, plus pure-stdlib animated GIF & procedural playback via [`widget.ASCIIPlayer`](widget/ascii_player.go).*
+### `4×8` Shape-Matching ASCII & Animations — Backlit Silhouette & Metaballs
+*High-detail shape-matched ASCII rendered via [`gfx/ascii_shape.go`](gfx/ascii_shape.go) using `4×8` supersampling, clean `ShapeCharsetPro`, and calibrated 6D internal + external sampling-circle vectors weighted by density and directional edge gradients, plus pure-stdlib animated GIF & procedural playback via [`widget.ASCIIPlayer`](widget/ascii_player.go).*
 
-![Pulse artdemo — 6D+10D shape-matching ASCII backlit silhouette landscape](assets/demo-shape-ascii-silhouette.png)
+![Pulse artdemo — 4x8 shape-matching ASCII backlit night landscape with stars, moon, pines, and lake ripples](assets/demo-shape-ascii-silhouette.png)
 
-![Pulse artdemo — 6D+10D shape-matching ASCII animated metaballs](assets/demo-shape-ascii-metaballs.png)
+![Pulse artdemo — 4x8 shape-matching ASCII animated liquid metaballs](assets/demo-shape-ascii-metaballs.png)
 
-### 3D Z-Buffered Edge-Aware ASCII Torus & 8-Kernel Linear-Light Dither Comparison
-*Left/right live scenes from [`examples/artdemo`](examples/artdemo): Z-buffered 3D torus rendered in Sobel edge-aware ASCII (`DrawTorus`), and side-by-side linear-light comparison of `NONE`, `BAYER 8×8`, `BLUE NOISE 16`, `IGN`, `FLOYD-STEINBERG`, `JARVIS (JJN)`, `STUCKI`, and `ATKINSON` (`DrawDitherCompare`).*
+### 3D Z-Buffered Torus — `2×4` Dual-Color Braille HD & `4×8` Shape-Matching ASCII
+*Front-facing Blinn-Phong + Fresnel rim-lit 3D torus (`DrawTorus`) in `2W×4H` dual-color Braille HD with animated Blue Noise micro-dot dithering, and in `4×8` supersampled `ShapeCharsetPro` chiaroscuro ASCII.*
 
-![Pulse artdemo — 3D Z-buffered torus in Sobel edge-aware ASCII](assets/demo-torus-ascii.png)
+![Pulse artdemo — 3D Z-buffered torus in 2x4 dual-color Braille HD with Blue Noise dithering](assets/demo-torus-braille.png)
 
-![Pulse artdemo — Live 8-kernel linear-light dither comparison strip](assets/demo-dither-compare.png)
+![Pulse artdemo — 3D Z-buffered torus in 4x8 shape-matching ASCII](assets/demo-torus-ascii.png)
+
+### Animated 8-Kernel `2×4` Braille Linear-Light Dither Comparison
+*Side-by-side animated `2W×4H` dual-color Braille comparison (`DrawDitherCompare`) of `NONE`, `BAYER 8×8`, `BLUE NOISE 16`, `IGN`, `FLOYD-STEINBERG`, `JARVIS (JJN)`, `STUCKI`, and `ATKINSON` with golden-ratio temporal dithering.*
+
+![Pulse artdemo — Live 8-kernel animated 2x4 Braille linear-light dither comparison strip](assets/demo-dither-compare.png)
 
 ---
 
