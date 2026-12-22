@@ -2,81 +2,81 @@
 
 [![CI](https://github.com/mevarx/Pulse/actions/workflows/ci.yml/badge.svg)](https://github.com/mevarx/Pulse/actions/workflows/ci.yml)
 
-**Pulse** is a clean-room Go TUI framework inspired by Bubble Tea v2 and distilled from production AI agent harnesses (**Perrin** and **Skinner**).
-
-It ships with a zero-allocation 2D cell buffer and minimal ANSI diff renderer, a clean-room Unix/Windows terminal backend with only `golang.org/x/sys` and `golang.org/x/term` in the root `go.mod`, deterministic overlay/focus/grace primitives, a zero-idle-tick 20 fps animation clock, value-equality render caching, non-global resolved themes, starter widgets, and a headless virtual-terminal test harness.
+A clean-room Go TUI framework with a zero-allocation 2D cell buffer, minimal DEC 2026 diff renderer, Liquid Glass overlays, deterministic 20 fps clock (`0` idle ticks), and **zero Charm dependencies** in the root module (`stdlib` + `golang.org/x/sys` + `golang.org/x/term`).
 
 ---
 
 ## Showcase
 
-All visuals are rendered directly from live `120×32` `gfx.Buffer` captures via `testkit.Harness`. For the full gallery of themes, alternate render modes, and Bubble Tea-inspired examples, see **[`examples/README.md`](examples/README.md)**.
-
-### Interactive Walkthrough — Liquid Glass, Themes & Streaming ([`examples/demo`](examples/demo))
+### Interactive Agent Harness — [`examples/demo`](examples/demo)
 ![Pulse interactive demo showcase](assets/demo-showcase.gif)
 
-### Live System Monitor ([`examples/sysmon`](examples/sysmon)) & Concurrent Build Pipeline ([`examples/packager`](examples/packager))
-![Pulse sysmon — Live CPU cores, Braille sparklines, and sortable process table](assets/demo-sysmon.png)
+### Apps — [`sysmon`](examples/sysmon) & [`packager`](examples/packager)
+| Live System Monitor | Concurrent Build Pipeline |
+| :---: | :---: |
+| ![Pulse sysmon](assets/demo-sysmon.png) | ![Pulse packager](assets/demo-packager.png) |
 
-![Pulse packager — 5x concurrent build pipeline with KPI cards and Braille throughput](assets/demo-packager.png)
+### PS1 DOOM Fire — [`examples/doomfire`](examples/doomfire)
+![Pulse doomfire — 2x3 Sextant fire with frosted Liquid Glass HUD](assets/demo-doomfire.png)
 
-### PS1 DOOM Fire — `2×3` Sextants & Liquid Glass HUD ([`examples/doomfire`](examples/doomfire))
-![Pulse doomfire — 2x3 Sextant PS1 fire with frosted Liquid Glass HUD](assets/demo-doomfire.png)
+### Everyday UI Kit — [`examples/widgets`](examples/widgets)
 
-### `2×4` Dual-Color Braille HD Torus, Perlin FBM Dither Wave & `4×8` Shape-Matching ASCII ([`examples/artdemo`](examples/artdemo))
-![Pulse artdemo — Perlin FBM domain-warped dither wave (Bayer 8x8, 2x4 Braille HD)](assets/demo-dither-wave.png)
+Pure-stdlib replacements with themed keycaps, 8-level sub-cell bars, Fluent easing, and zero idle ticks. See [`examples/widgets/README.md`](examples/widgets/README.md) for API details.
 
-![Pulse artdemo — Perlin FBM domain-warped dither wave (Blue Noise 16x16, double-warp ripple)](assets/demo-dither-wave-blue-noise.png)
+| `ProgressBar` | `FilePicker` |
+| :---: | :---: |
+| ![ProgressBar](assets/widget-progress.gif) | ![FilePicker](assets/widget-filepicker.gif) |
 
-![Pulse artdemo — 3D Z-buffered torus in 2x4 dual-color Braille HD with Blue Noise dithering](assets/demo-torus-braille.png)
+| `Stopwatch` & `Timer` | `Paginator` |
+| :---: | :---: |
+| ![Stopwatch and Timer](assets/widget-clocks.gif) | ![Paginator](assets/widget-paginator.gif) |
 
-![Pulse artdemo — 4x8 shape-matching ASCII backlit night landscape](assets/demo-shape-ascii-silhouette.png)
+| `HelpBar` (Compact Keycaps + Liquid Glass Cheat-Sheet) |
+| :---: |
+| ![HelpBar](assets/widget-help.gif) |
 
-> More screenshots — including `Midnight` / `OLEDMono` / `Dawn` glass modals, `4×8` ASCII torus, metaballs, and the 8-kernel animated Braille dither comparison — live in **[`examples/README.md`](examples/README.md)**.
+### Sub-Cell Art & Dithering — [`examples/artdemo`](examples/artdemo)
 
----
+| Perlin FBM Wave (`bayer8`, `oled-mono`) | Perlin FBM Wave (`blue-noise`, `midnight`) |
+| :---: | :---: |
+| ![Dither wave Bayer 8x8](assets/demo-dither-wave.png) | ![Dither wave Blue Noise](assets/demo-dither-wave-blue-noise.png) |
 
-## Core Features
+![4x8 shape-matching ASCII backlit night landscape](assets/demo-shape-ascii-silhouette.png)
 
-- **2D Cell Grid, Liquid Glass Materiality & Zero-Alloc Diff Renderer (`gfx`)**: Flat row-major cell grid with automatic wide CJK/emoji overlap repair, clipped `SubView` viewports, perceptual CIELAB `Blend1D` gradients, terminal **Liquid Glass materiality** (`MaterialGlass`, `MaterialBlurred`, `MaterialClear`, `MaterialSolid`, directional TL/BR corner-light borders, multiplicative drop shadows, deterministic triangular frost grain, and transparent compositor blitting), and minimal CUP/SGR ANSI diffing wrapped in DEC mode 2026 synchronized output (`\x1b[?2026h`…`\x1b[?2026l`).
-- **TUI Art, Sub-Cell Canvases & Dithering (`gfx`, `widget`)**: Pure-Go `HalfBlockCanvas` (`W×2H`), `BrailleCanvas` (`2W×4H`), `QuadCanvas` (`2W×2H`), `SextantCanvas` (`2W×3H`), and `PixelGrid` (`FromImage`); 13 dithering kernels (`DitherBayer2`/`4`/`8`, `DitherBlueNoise`, `DitherHalftone`, `DitherLines`, `DitherCrosshatch`, `DitherIGN`, serpentine `DitherFloydSteinberg`, `DitherAtkinson`, `DitherJarvis`, `DitherStucki`, `DitherNone`); `RenderImageHalfBlock`/`ASCII`/`Braille`; 5-row block `Banner` typography; procedural `DrawDitherWave` (Perlin FBM domain-warped wave with shadow toe-crush, pointer trails, and click ripples)/`DrawPlasma`/`DrawContour`/`DrawWave`/`DrawShadedSphere`; plus reusable `Banner`, `ArtBox`, cached `ImageView`, and `Sparkline` widgets.
-- **Dual-Backend Architecture (`term` + `backend/uv`)**:
-  - Default clean-room `term.TTYBackend` (Unix raw mode + `SIGWINCH`, Windows VT console mode, streaming UTF-8/CSI/SS3/Kitty keyboard with `:event_type` release filtering/SGR mouse/bracketed paste decoder, pure-Go OSC 52 clipboard helpers, and panic/SIGINT idempotent restore) with **zero Charm dependencies** in root `go.mod`.
-  - Optional isolated [`backend/uv`](backend/uv) Go sub-module wrapping `github.com/charmbracelet/ultraviolet` behind the exact same `term.Backend` interface.
-- **Deterministic Harness Primitives (`pulse`)**:
-  - **Priority Overlay Stack (`OverlayStack`)**: `PriorityPreempt` (e.g. approval dialogs) atomically clears lower overlays and blocks non-preempt pushes until resolved.
-  - **Accidental-Input Protection (`InputGrace`)**: 425 ms quiet window / 1500 ms hard cap / 500 ms reopen skip absorbs burst keystrokes before an approval modal accepts input.
-  - **5-Tier `FocusRouter` & `HitMap`**: Explicit deterministic keyboard precedence (`invariant keys` → `PriorityPreempt + InputGrace` → `global shortcuts` → `top overlay` → `focused pane`) plus Z-ordered mouse click-to-focus hit-testing (`HitMap`).
-- **Unified 20 fps Clock & Fluent Easing (`clock`)**: Single epoch/sequence-validated timer with a strict **zero-idle-tick invariant** (`LiveClock: false` arms zero timers), 2 s lost-tick recovery, reduced-motion fallback (1 s cadence / static frames), pure-Go 0-alloc **Fluent cubic-bezier easing** (`FluentOut`, `FluentInOut`, `FluentSnap` + `Transition`), plus shimmer, scramble, and reveal-pacer effects.
-- **Value-Equality Caching & Coalescing (`cache`)**: Generic `BlockCache[K, V]` separating width-epoch `Reset(width)` from theme/layout `Invalidate()` with independent group slots so collapsing a group never evicts child entries, plus a dirty-flag `Coalescer`.
-- **Non-Global Resolved Themes (`theme`)**: Immutable `Theme` values with 28 semantic tokens, WCAG contrast-checked `BadgeInk`, JSON overrides that bump `ThemeEpoch`, instance-scoped `Registry`, and 3 built-in themes (`midnight`, `oled-mono`, and `dawn` with tuned light-surface Liquid Glass optics).
-- **Responsive Layout & Widgets (`layout`, `widget`)**: Exact integer `SplitRow`/`SplitCol` constraint solver, compact/wide `EpochTracker` (`120×30` default breakpoint), and 18 composable widgets (`Text`, `Spinner`, `StatusBar`, `Toast`, `TextInput`, `TextArea`, `FilterList`, `Table`, `Tree`, `Markdown`, `Viewport`, `Modal`, `ApprovalModal`, `DiffView`, `Banner`, `ArtBox`, `ImageView`, `Sparkline`).
-- **Headless Test Harness (`testkit`)**: Synchronous virtual-terminal `Harness` with controllable fake clock (`Advance`), key/paste/resize/theme injection, `PlainText()` golden snapshots, and zero-idle-tick assertions.
+> Full gallery — themes (`midnight`, `oled-mono`, `dawn`), modals, `4×8` ASCII torus, and metaballs — lives in **[`examples/README.md`](examples/README.md)**.
 
 ---
 
-## Package Architecture
+## Key Capabilities
 
-```
-github.com/mevarx/Pulse (root go.mod: stdlib + x/sys + x/term ONLY)
-├── pulse (root)     MVU Program, FrameContext, OverlayStack, InputGrace, FocusRouter, HitMap, KeyMap, Stream
-├── term/            Backend interface, TTYBackend (Unix/Windows), MemoryBackend, InputDecoder (Kitty), OSC 52 Clipboard, Caps
-├── gfx/             2D Cell Buffer, SubView, Unicode Width, Style/CIELAB Blend1D, Liquid Glass, Sub-Cell Canvases/Dither/Art, Diff, Compositor
-├── clock/           20 fps Controller (no-idle-tick, Epoch/Seq), Fluent cubic-bezier easing, Shimmer/Scramble/Reveal
-├── cache/           Generic BlockCache[K, V] (width vs theme epoch, group slots), Coalescer
-├── layout/          Rect, Breakpoint/EpochTracker, exact integer SplitRow/SplitCol constraint solver
-├── theme/           Immutable Theme & 28 semantic Tokens, WCAG BadgeInk, JSON overrides, Registry (midnight/oled-mono/dawn)
-├── widget/          Text, Spinner, StatusBar, Toast, TextInput, TextArea, FilterList, Table, Tree, Markdown, Viewport, Modal, ApprovalModal, DiffView, Banner, ArtBox, ImageView, Sparkline
-├── testkit/         Headless virtual-terminal Harness with fake clock & assertions
-├── examples/demo/     Runnable Perrin-inspired agent harness demo + headless test suite
-├── examples/sysmon/   Live btop-style system monitor with Braille sparklines & glass inspector
-├── examples/packager/ 5× concurrent build & package pipeline with KPI cards & event log
-├── examples/doomfire/ PS1 DOOM Fire (2×3 sextant, 2×4 Braille HD, 4×8 shape ASCII) + glass HUD
-├── examples/artdemo/  Interactive TUI Art, Sub-Cell Canvas & Dithering gallery + headless tests
-└── backend/uv/        [Optional isolated sub-module] Ultraviolet backend implementing term.Backend
-```
+- **Rendering (`gfx`)**: Flat 2D cell buffer with wide CJK/emoji repair, `SubView` clipping, CIELAB perceptual gradients, Liquid Glass materiality (`Solid`/`Clear`/`Blurred`/`Glass`), and `0 B/op` ANSI diffing (`\x1b[?2026h`…`\x1b[?2026l`).
+- **Art & Dithering (`gfx`)**: `HalfBlock` (`W×2H`), `Sextant` (`2W×3H`), `Braille` (`2W×4H`), `Quad` (`2W×2H`), `4×8` shape-matching ASCII, 13 dithering kernels (`Bayer2`/`4`/`8`, `BlueNoise`, `Halftone`, `Lines`, `Crosshatch`, `IGN`, `Floyd-Steinberg`, `Atkinson`, `Jarvis`, `Stucki`, `None`), and interactive Perlin FBM `DrawDitherWave`.
+- **Widgets (`widget`)**: `ProgressBar`, `FilePicker`, `Stopwatch`, `Timer`, `Paginator`, `HelpBar`, `Text`, `Spinner`, `StatusBar`, `Toast`, `TextInput`, `TextArea`, `FilterList`, `Table`, `Tree`, `Markdown`, `Viewport`, `Modal`, `ApprovalModal`, `DiffView`, `Banner`, `ArtBox`, `ImageView`, `Sparkline`.
+- **Runtime & Safety (`pulse`, `clock`, `cache`, `layout`, `theme`, `term`)**:
+  - `OverlayStack` (`PriorityPreempt`), `InputGrace` accidental-input guard, 5-tier `FocusRouter`, Z-ordered `HitMap`.
+  - Zero-idle-tick 20 fps clock, Fluent cubic-bezier easing (`FluentOut`/`FluentInOut`/`FluentSnap`), value-keyed `BlockCache`, exact integer `SplitRow`/`SplitCol`.
+  - Immutable non-global themes (`midnight` obsidian black default, `oled-mono`, `dawn`) with WCAG `BadgeInk` checks and JSON overrides.
+  - Clean-room Unix/Windows `TTYBackend` (Kitty keyboard, SGR mouse, bracketed paste, OSC 52 clipboard) plus optional isolated [`backend/uv`](backend/uv) Ultraviolet sub-module.
+- **Testing (`testkit`)**: Synchronous virtual-terminal `Harness` with controllable fake clock and zero-idle-tick assertions.
 
-All non-TTY packages (`gfx`, `clock`, `cache`, `layout`, `theme`, root `pulse`, `widget`, `testkit`) use **pure Go stdlib** with **zero external dependencies** and **zero package-level mutable globals** (every test runs with `t.Parallel()`).
+---
+
+## Architecture
+
+```text
+github.com/mevarx/Pulse          (root go.mod: stdlib + x/sys + x/term)
+├── pulse                        MVU Program, FrameContext, OverlayStack, InputGrace, FocusRouter, HitMap, KeyMap, Stream
+├── term/                        Backend, TTYBackend (Unix/Windows), MemoryBackend, InputDecoder, OSC 52, Caps
+├── gfx/                         Buffer, SubView, Width, Style/CIELAB, Glass, Canvases, Dither, Perlin Wave, Diff, Compositor
+├── clock/                       20 fps Controller, Fluent cubic-bezier easing, Shimmer/Scramble/Reveal
+├── cache/                       Generic BlockCache[K, V], Coalescer
+├── layout/                      Rect, Breakpoint/EpochTracker, SplitRow/SplitCol
+├── theme/                       Theme, 28 semantic Tokens, WCAG BadgeInk, JSON overrides, Registry
+├── widget/                      24 composable UI components (zero globals)
+├── testkit/                     Headless virtual-terminal Harness
+├── examples/                    demo, widgets, sysmon, packager, doomfire, artdemo
+└── backend/uv/                  Optional isolated Ultraviolet sub-module
+```
 
 ---
 
@@ -84,31 +84,18 @@ All non-TTY packages (`gfx`, `clock`, `cache`, `layout`, `theme`, root `pulse`, 
 
 Measured on Linux `amd64` (12th Gen Intel Core i5-12450HX):
 
-### Core Rendering & Primitives
-
 | Benchmark | Time / op | Bytes / op | Allocs / op |
 | :--- | ---: | ---: | ---: |
 | `gfx.BenchmarkDiffSingleCell` (120×40) | 33.8 µs | 0 B | 0 |
 | `gfx.BenchmarkDiffFullFrame` (120×40) | 165.0 µs | 0 B | 0 |
 | `gfx.BenchmarkCompositor` (120×40, 3 layers + dim) | 99.0 µs | 0 B | 0 |
-| `gfx.BenchmarkApplyGlassRect` (Liquid Glass surface) | 434 µs | 0 B | 0 |
-| `gfx.BenchmarkCompositorGlass` (glass + shadow + border + blit) | 527 µs | 0 B | 0 |
-| `gfx.BenchmarkHalfBlockRender` (`HalfBlockCanvas`) | 30.5 µs | 0 B | 0 |
-| `gfx.BenchmarkBrailleRender` (`BrailleCanvas`) | 26.4 µs | 0 B | 0 |
-| `gfx.BenchmarkDitherBayer8` (`DitherGridInto`, Bayer 8×8) | 52.9 µs | 0 B | 0 |
-| `gfx.BenchmarkDitherAtkinson` (`DitherGridInto`, Atkinson) | 65.1 µs | 0 B | 0 |
-| `gfx.BenchmarkDitherFloydSteinberg` (`DitherGridInto`, Floyd-Steinberg) | 62.3 µs | 0 B | 0 |
-| `gfx.BenchmarkDitherGradientRect` (ordered dithered gradient) | 34.1 µs | 0 B | 0 |
-| `clock.BenchmarkTickDelay` | 2.4 ns | 0 B | 0 |
-| `clock.BenchmarkCurveEval` (Fluent cubic-bezier) | 21.7 ns | 0 B | 0 |
-| `clock.BenchmarkAdvanceReveal` | 175 ns | 0 B | 0 |
-| `clock.BenchmarkShimmerRuns` | 444 ns | 128 B | 1 |
+| `gfx.BenchmarkApplyGlassRect` | 434.0 µs | 0 B | 0 |
+| `gfx.BenchmarkDitherBayer8` | 52.9 µs | 0 B | 0 |
+| `gfx.BenchmarkDitherGradientRect` | 34.1 µs | 0 B | 0 |
+| `clock.BenchmarkCurveEval` | 21.7 ns | 0 B | 0 |
 | `cache.BenchmarkBlockCacheLookupHit` | 0.12 ns | 0 B | 0 |
-| `cache.BenchmarkCoalescer` | 0.29 ns | 0 B | 0 |
 
-### Clean-Room `gfx.Diff` vs. Optional `backend/uv` (Ultraviolet, 80×24 TrueColor)
-
-| Scenario (80×24 frame) | `gfx.Diff` (clean-room) | `ultraviolet.TerminalRenderer` (`backend/uv`) |
+| 80×24 TrueColor Frame | `gfx.Diff` (clean-room) | `ultraviolet` (`backend/uv`) |
 | :--- | ---: | ---: |
 | **Full-frame paint** | **278 µs** / **0 B** / **0 allocs** | 615 µs / 6,588 B / 571 allocs |
 | **Single-cell diff** | 61 µs / **0 B** / **0 allocs** | **14.3 µs** / 368 B / 26 allocs |
@@ -128,11 +115,11 @@ import (
 	"github.com/mevarx/Pulse/gfx"
 )
 
-type counterModel struct{ count int }
+type counter struct{ count int }
 
-func (m counterModel) Init() pulse.Cmd { return nil }
+func (m counter) Init() pulse.Cmd { return nil }
 
-func (m counterModel) Update(msg pulse.Msg, ctx pulse.FrameContext) (pulse.Model, pulse.Cmd) {
+func (m counter) Update(msg pulse.Msg, _ pulse.FrameContext) (pulse.Model, pulse.Cmd) {
 	if k, ok := msg.(pulse.KeyMsg); ok {
 		switch k.String() {
 		case "ctrl+c", "q":
@@ -146,55 +133,36 @@ func (m counterModel) Update(msg pulse.Msg, ctx pulse.FrameContext) (pulse.Model
 	return m, nil
 }
 
-func (m counterModel) View(ctx pulse.FrameContext) pulse.View {
+func (m counter) View(ctx pulse.FrameContext) pulse.View {
 	buf := gfx.NewBuffer(ctx.Width, ctx.Height)
-	bg := ctx.Style(ctx.Theme.Tokens.FgBase, ctx.Theme.Tokens.BgBase)
-	buf.Clear(bg)
+	st := ctx.Style(ctx.Theme.Tokens.FgBase, ctx.Theme.Tokens.BgBase)
+	buf.Clear(st)
 	buf.DrawBox(2, 1, 36, 5, gfx.BorderRounded, ctx.Style(ctx.Theme.Tokens.BorderFocused, ctx.Theme.Tokens.BgBase))
-	buf.WriteString(4, 3, "Pulse Counter — press +/- or q", bg.Bold())
-	return pulse.View{
-		Root:      buf,
-		AltScreen: true,
-	}
+	buf.WriteString(4, 3, "Pulse Counter — +/- or q", st.Bold())
+	return pulse.View{Root: buf, AltScreen: true}
 }
 
 func main() {
-	p := pulse.NewProgram(counterModel{})
-	if err := p.Run(context.Background()); err != nil {
+	if err := pulse.NewProgram(counter{}).Run(context.Background()); err != nil {
 		log.Fatal(err)
 	}
 }
 ```
 
-### Run the Interactive Demos
+### Run Demos & Tests
 
 ```bash
-go run ./examples/demo      # Perrin-inspired agent harness + Liquid Glass modals
-go run ./examples/sysmon    # Live CPU/RAM/Net/Disk monitor + sortable process table
-go run ./examples/packager  # 5× concurrent build pipeline + Braille throughput chart
-go run ./examples/doomfire  # 2×3 sextant / 2×4 Braille HD / 4×8 ASCII DOOM Fire
-go run ./examples/artdemo   # TUI Art, Sub-Cell Canvas, Shape ASCII & Dither studio
-```
+go run ./examples/demo      # Agent harness + Liquid Glass modals
+go run ./examples/widgets   # Progress, FilePicker, Clocks, Paginator, HelpBar
+go run ./examples/sysmon    # Live telemetry + sortable process table
+go run ./examples/packager  # Concurrent build pipeline
+go run ./examples/doomfire  # PS1 DOOM Fire (Sextant / Braille HD / ASCII)
+go run ./examples/artdemo   # Sub-cell art, Perlin FBM wave & dither studio
 
-See **[`examples/README.md`](examples/README.md)** for full screenshots, Bubble Tea inspirations, and per-example keybindings.
-
-### Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) for architecture invariants, commit conventions, and verification commands.
-
-### Run Tests & Benchmarks
-
-```bash
 go test -race ./...
 go test -bench=. -benchmem ./gfx/... ./clock/... ./cache/...
 ```
 
-To test or benchmark the optional Ultraviolet backend sub-module:
+## Contributing & License
 
-```bash
-cd backend/uv && go test -race -bench=. -benchmem ./...
-```
-
-## License
-
-Pulse is licensed under the [MIT + NO CLAUDE License (MITNC-1.0)](https://github.com/the-shop/mitnc). See [LICENSE](LICENSE) for the full license text.
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) for invariants and architecture rules. Licensed under [MIT + NO CLAUDE License (MITNC-1.0)](https://github.com/the-shop/mitnc) — see [LICENSE](LICENSE).
