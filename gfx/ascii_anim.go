@@ -162,33 +162,32 @@ func cloneRGBA(src *image.RGBA) *image.RGBA {
 }
 
 // DrawMetaballsShapeASCII renders animated high-contrast glossy liquid
-// metaballs through the 6D+10D shape-matching ASCII engine — showcasing razor
-// crisp silhouettes, internal specular shading, and organic motion.
+// metaballs through the 4×8 supersampled 6D+10D shape-matching ASCII engine —
+// showcasing razor crisp silhouettes, glowing specular crescents, and zero clutter.
 func DrawMetaballsShapeASCII(dst *Buffer, x, y, w, h int, phase float64, opts ShapeASCIIOpts) {
 	if dst == nil || w <= 0 || h <= 0 || dst.Width <= 0 || dst.Height <= 0 {
 		return
 	}
-	const subX = 2
-	const subY = 4
+	const subX = 4
+	const subY = 8
 	pw, ph := w*subX, h*subY
 	grid := NewPixelGrid(pw, ph)
 
 	type ball struct {
 		cx, cy, r float64
 	}
-	balls := [5]ball{
-		{0.50 + 0.24*math.Cos(phase*0.85), 0.50 + 0.20*math.Sin(phase*1.12), 0.19},
-		{0.50 + 0.28*math.Sin(phase*0.64+1.3), 0.50 + 0.22*math.Cos(phase*0.92+0.5), 0.16},
-		{0.50 + 0.22*math.Cos(phase*1.08+2.6), 0.50 + 0.26*math.Sin(phase*0.74+2.1), 0.15},
-		{0.50 + 0.30*math.Sin(phase*0.52+3.9), 0.50 + 0.18*math.Sin(phase*1.28+0.4), 0.13},
-		{0.50 + 0.18*math.Cos(phase*0.77+4.8), 0.50 + 0.24*math.Cos(phase*0.82+3.2), 0.14},
+	balls := [6]ball{
+		{0.50 + 0.25*math.Cos(phase*0.85), 0.50 + 0.21*math.Sin(phase*1.12), 0.20},
+		{0.50 + 0.29*math.Sin(phase*0.64+1.3), 0.50 + 0.22*math.Cos(phase*0.92+0.5), 0.17},
+		{0.50 + 0.21*math.Cos(phase*1.08+2.6), 0.50 + 0.26*math.Sin(phase*0.74+2.1), 0.16},
+		{0.50 + 0.32*math.Sin(phase*0.52+3.9), 0.50 + 0.18*math.Sin(phase*1.28+0.4), 0.14},
+		{0.50 + 0.17*math.Cos(phase*0.77+4.8), 0.50 + 0.25*math.Cos(phase*0.82+3.2), 0.15},
+		{0.50 + 0.12*math.Sin(phase*1.22+1.9), 0.50 + 0.10*math.Cos(phase*1.04+2.7), 0.13},
 	}
 
 	aspect := float64(pw) / float64(ph)
 	invW := 1.0 / float64(max(1, pw-1))
 	invH := 1.0 / float64(max(1, ph-1))
-
-	// Directional key light for sculpted monochrome/color sheen.
 	lx, ly, lz := -0.45, -0.58, 0.68
 
 	for py := 0; py < ph; py++ {
@@ -201,7 +200,7 @@ func DrawMetaballsShapeASCII(dst *Buffer, x, y, w, h int, phase float64, opts Sh
 			for i := range balls {
 				dx := (nx - balls[i].cx) * aspect
 				dy := ny - balls[i].cy
-				d2 := dx*dx + dy*dy + 0.0025
+				d2 := dx*dx + dy*dy + 0.0022
 				r2 := balls[i].r * balls[i].r
 				contrib := r2 / d2
 				field += contrib
@@ -209,29 +208,38 @@ func DrawMetaballsShapeASCII(dst *Buffer, x, y, w, h int, phase float64, opts Sh
 				gy += -2.0 * contrib * dy / d2
 			}
 
-			// Crisp thresholded metaball surface with sculpted Lambertian + rim light.
-			edge := field - 1.15
-			if edge <= -0.14 {
+			edge := field - 1.12
+			if edge <= -0.22 {
 				grid.Pixels[rowOff+px] = RGB(0, 0, 0)
 				continue
 			}
-			mask := clamp01((edge + 0.14) / 0.30)
-			// Pseudo-normal from scalar field gradient.
-			nLen := math.Sqrt(gx*gx + gy*gy + 16.0)
-			snx, sny, snz := -gx/nLen, -gy/nLen, 4.0/nLen
+			// Soft atmospheric corona hugs the outer surface for delicate dot/tick edges.
+			if edge <= 0 {
+				halo := math.Pow(clamp01((edge+0.22)/0.22), 2.4) * 0.32
+				if opts.ColorMode == ShapeMono {
+					v := uint8(math.Round(halo * 255.0))
+					grid.Pixels[rowOff+px] = RGB(v, v, v)
+				} else {
+					grid.Pixels[rowOff+px] = RGB(uint8(halo*95), uint8(halo*165), uint8(halo*255))
+				}
+				continue
+			}
+
+			mask := clamp01(0.35 + edge*2.2)
+			nLen := math.Sqrt(gx*gx + gy*gy + 14.0)
+			snx, sny, snz := -gx/nLen, -gy/nLen, 3.74/nLen
 			ndotl := max(0.0, snx*lx+sny*ly+snz*lz)
-			rim := math.Pow(1.0-clamp01(snz), 2.4) * 0.42
-			spec := math.Pow(max(0.0, snz*0.72-snx*0.38-sny*0.56), 14.0) * 0.55
-			shade := clamp01((0.18 + 0.72*ndotl + rim + spec) * mask)
+			rim := math.Pow(1.0-clamp01(snz), 2.2) * 0.48
+			spec := math.Pow(max(0.0, snz*0.72-snx*0.38-sny*0.56), 12.0) * 0.65
+			shade := clamp01((0.20 + 0.72*ndotl + rim + spec) * mask)
 
 			if opts.ColorMode == ShapeMono {
 				v := uint8(math.Round(shade * 255.0))
 				grid.Pixels[rowOff+px] = RGB(v, v, v)
 			} else {
-				// Subtle pearlescent cyan->violet->white ramp for truecolor ASCII animation.
-				t := clamp01(0.5 + 0.35*math.Sin(nx*3.5+phase*0.4) + 0.20*math.Cos(ny*3.0-phase*0.3))
-				col := LerpLAB(RGB(78, 178, 255), RGB(196, 134, 255), t)
-				col = LerpLAB(col, RGB(255, 255, 255), clamp01(spec*1.2))
+				t := clamp01(0.5 + 0.38*math.Sin(nx*3.8+phase*0.4) + 0.22*math.Cos(ny*3.2-phase*0.3))
+				col := LerpLAB(RGB(82, 186, 255), RGB(204, 138, 255), t)
+				col = LerpLAB(col, RGB(255, 255, 255), clamp01(spec*1.25))
 				r8, g8, b8 := col.ToRGB()
 				grid.Pixels[rowOff+px] = RGB(
 					uint8(math.Round(float64(r8)*shade)),
@@ -242,18 +250,20 @@ func DrawMetaballsShapeASCII(dst *Buffer, x, y, w, h int, phase float64, opts Sh
 		}
 	}
 
+	opts.Frame = uint64(math.Round(math.Abs(phase) * 10.0))
 	renderSupersampledShapeASCII(dst, x, y, w, h, grid, subX, subY, normalizeShapeOpts(opts))
 }
 
-// DrawSilhouetteSceneShapeASCII renders a dramatic animated backlit mountain,
-// rising sun/orb, and drifting cloud ridge through the 6D+10D shape-matching
-// ASCII engine — delivering iconic high-contrast monochrome or color ASCII art.
+// DrawSilhouetteSceneShapeASCII renders a cinematic animated night landscape:
+// twinkling starfield, backlit moon with diagonal god-rays, drifting sculpted
+// clouds, layered mountain ridges with pine silhouettes, and shimmering lake
+// reflection ripples through the 4×8 supersampled 6D+10D ASCII engine.
 func DrawSilhouetteSceneShapeASCII(dst *Buffer, x, y, w, h int, phase float64, opts ShapeASCIIOpts) {
 	if dst == nil || w <= 0 || h <= 0 || dst.Width <= 0 || dst.Height <= 0 {
 		return
 	}
-	const subX = 2
-	const subY = 4
+	const subX = 4
+	const subY = 8
 	pw, ph := w*subX, h*subY
 	grid := NewPixelGrid(pw, ph)
 
@@ -261,8 +271,9 @@ func DrawSilhouetteSceneShapeASCII(dst *Buffer, x, y, w, h int, phase float64, o
 	invH := 1.0 / float64(max(1, ph-1))
 	aspect := float64(pw) / float64(ph)
 
-	sunX := 0.50 + 0.14*math.Sin(phase*0.35)
-	sunY := 0.42 + 0.05*math.Cos(phase*0.50)
+	moonX := 0.52 + 0.08*math.Sin(phase*0.25)
+	moonY := 0.30 + 0.03*math.Cos(phase*0.35)
+	waterY := 0.78
 
 	for py := 0; py < ph; py++ {
 		ny := float64(py) * invH
@@ -270,35 +281,78 @@ func DrawSilhouetteSceneShapeASCII(dst *Buffer, x, y, w, h int, phase float64, o
 		for px := 0; px < pw; px++ {
 			nx := float64(px) * invW
 
-			// Crisp glowing sky disc + atmospheric corona.
-			dx := (nx - sunX) * aspect
-			dy := ny - sunY
-			dist := math.Hypot(dx, dy)
-			sun := clamp01((0.24 - dist) / 0.025)
-			corona := math.Exp(-dist*dist*6.5) * 0.72
-
-			// Drifting sculpted cloud bands in upper sky.
-			drift := nx*3.8 + phase*0.28
-			cField := 0.55*math.Sin(drift+math.Cos(ny*9.0)*0.6) +
-				0.35*math.Cos(drift*2.1-ny*6.0+0.8) +
-				0.20*math.Sin(drift*3.4+ny*11.0)
-			cloudBand := math.Exp(-math.Pow((ny-0.22)/0.16, 2.0))
-			cloud := clamp01((cField*cloudBand - 0.12) * 2.2)
-
-			skyLum := clamp01(max(sun, corona*0.85) + cloud*0.85)
-
-			// Layered backlit mountain silhouettes.
-			farRidge := 0.62 - 0.12*math.Sin(nx*5.2+0.6) - 0.05*math.Sin(nx*13.0+1.4)
-			nearRidge := 0.76 - 0.14*math.Cos(nx*4.1-0.4) - 0.06*math.Sin(nx*11.5+phase*0.02)
-
-			// Gentle misty glow hugging the far ridge horizon.
-			mist := math.Exp(-math.Pow((ny-farRidge)/0.08, 2.0)) * 0.45
-			lum := skyLum + mist
-			if ny > farRidge {
-				lum = 0.24 + 0.18*math.Exp(-(ny-farRidge)*12.0)
+			// Mirror coordinates vertically below the lake horizon with gentle wave distortion.
+			sampleY := ny
+			sampleX := nx
+			isWater := ny > waterY
+			ripple := 0.0
+			if isWater {
+				depth := (ny - waterY) / max(0.01, 1.0-waterY)
+				wave := math.Sin(ny*165.0-phase*4.2+nx*18.0)*0.008*(0.3+depth) +
+					math.Cos(ny*95.0+phase*2.8)*0.004
+				sampleX = nx + wave
+				sampleY = waterY - (ny-waterY)*1.05
+				ripple = 0.5 + 0.5*math.Sin(ny*130.0-phase*5.0)
 			}
-			if ny > nearRidge {
+
+			dx := (sampleX - moonX) * aspect
+			dy := sampleY - moonY
+			dist := math.Hypot(dx, dy)
+			ang := math.Atan2(dy, dx)
+
+			// Crisp luminous moon + subtle surface shading + diagonal god-rays.
+			moon := clamp01((0.165 - dist) / 0.016)
+			crater := 1.0 - 0.14*clamp01(math.Sin(dx*28.0+1.1)*math.Cos(dy*26.0-0.6))
+			moon *= crater
+			corona := math.Exp(-dist*dist*9.5) * 0.65
+			rays := math.Pow(0.5+0.5*math.Sin(ang*9.0+phase*0.3), 4.0) * math.Exp(-dist*2.8) * 0.42
+
+			// Twinkling starfield in upper sky.
+			stars := 0.0
+			if sampleY < 0.58 && !isWater {
+				h1 := hash12(float64(px/3), float64(py/4))
+				if h1 > 0.992 {
+					twinkle := 0.45 + 0.55*math.Sin(phase*3.2+h1*120.0)
+					stars = twinkle * (1.0 - sampleY/0.58)
+				}
+			}
+
+			// Drifting sculpted clouds with bright lower rims near the moon.
+			drift := sampleX*4.2 + phase*0.24
+			cField := 0.55*math.Sin(drift+math.Cos(sampleY*10.0)*0.55) +
+				0.32*math.Cos(drift*2.3-sampleY*7.5+0.8) +
+				0.18*math.Sin(drift*3.9+sampleY*13.0)
+			cloudMask := math.Exp(-math.Pow((sampleY-0.38)/0.14, 2.0))
+			cloud := clamp01((cField*cloudMask - 0.08) * 2.4)
+			cloudRim := cloud * math.Exp(-dist*dist*4.0) * 0.65
+
+			skyLum := clamp01(max(moon, max(corona*0.85+rays, stars)) + cloud*0.62 + cloudRim)
+
+			// Atmospheric mountain ridges.
+			farRidge := 0.60 - 0.11*math.Sin(sampleX*5.4+0.5) - 0.05*math.Sin(sampleX*14.0+1.4) - 0.02*math.Cos(sampleX*29.0)
+			midRidge := 0.70 - 0.10*math.Cos(sampleX*4.5-0.8) - 0.045*math.Sin(sampleX*11.5+0.3)
+			// Fine pine-tree silhouette spires along the near shoreline ridge.
+			pine := 0.022 * math.Abs(math.Sin(sampleX*95.0)) * (0.4 + 0.6*math.Abs(math.Cos(sampleX*27.0)))
+			nearRidge := waterY - 0.015 - 0.06*math.Pow(math.Sin(sampleX*math.Pi*2.0+0.9), 2.0) - pine
+
+			mist := math.Exp(-math.Pow((sampleY-farRidge)/0.075, 2.0)) * 0.42
+			lum := skyLum + mist
+			if sampleY > farRidge {
+				lum = 0.28 + 0.18*math.Exp(-(sampleY-farRidge)*14.0)
+			}
+			if sampleY > midRidge {
+				lum = 0.08 + 0.12*math.Exp(-(sampleY-midRidge)*18.0)
+			}
+			if sampleY > nearRidge && !isWater {
 				lum = 0.0
+			}
+
+			if isWater {
+				depth := (ny - waterY) / max(0.01, 1.0-waterY)
+				glint := math.Exp(-math.Pow((sampleX-moonX)*aspect/(0.08+0.14*depth), 2.0))
+				lum = clamp01(lum*0.48*(0.55+0.45*ripple) + glint*0.72*ripple*(1.0-0.3*depth))
+			} else if math.Abs(ny-waterY) < 0.004 {
+				lum = max(lum, 0.52)
 			}
 			lum = clamp01(lum)
 
@@ -306,9 +360,8 @@ func DrawSilhouetteSceneShapeASCII(dst *Buffer, x, y, w, h int, phase float64, o
 				v := uint8(math.Round(lum * 255.0))
 				grid.Pixels[rowOff+px] = RGB(v, v, v)
 			} else {
-				// Cinematic amber/indigo horizon palette.
-				col := LerpLAB(RGB(40, 74, 152), RGB(255, 198, 138), clamp01(1.0-ny*1.25))
-				col = LerpLAB(col, RGB(255, 248, 232), sun)
+				col := LerpLAB(RGB(44, 82, 168), RGB(255, 206, 146), clamp01(1.0-sampleY*1.3))
+				col = LerpLAB(col, RGB(255, 250, 236), moon)
 				r8, g8, b8 := col.ToRGB()
 				grid.Pixels[rowOff+px] = RGB(
 					uint8(math.Round(float64(r8)*lum)),
@@ -319,5 +372,6 @@ func DrawSilhouetteSceneShapeASCII(dst *Buffer, x, y, w, h int, phase float64, o
 		}
 	}
 
+	opts.Frame = uint64(math.Round(math.Abs(phase) * 10.0))
 	renderSupersampledShapeASCII(dst, x, y, w, h, grid, subX, subY, normalizeShapeOpts(opts))
 }

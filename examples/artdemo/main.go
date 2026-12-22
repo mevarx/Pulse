@@ -47,10 +47,11 @@ var ditherOrder = []gfx.DitherMode{
 
 var renderModeOrder = []gfx.ArtRenderMode{
 	gfx.ArtModeAuto,
+	gfx.ArtModeBraille,
+	gfx.ArtModeSextant,
 	gfx.ArtModeEdgeASCII,
 	gfx.ArtModeASCII,
 	gfx.ArtModeHalfBlock,
-	gfx.ArtModeBraille,
 	gfx.ArtModeBlocks,
 }
 
@@ -71,6 +72,8 @@ var materialOrder = []gfx.Material{
 var themeOrder = []string{"midnight", "oled-mono", "dawn"}
 
 var imageModeOrder = []widget.ImageMode{
+	widget.ImageBrailleDual,
+	widget.ImageSextant,
 	widget.ImageHalfBlock,
 	widget.ImageShapeASCII,
 	widget.ImageEdgeASCII,
@@ -89,10 +92,11 @@ var shapeCharsetOrder = []struct {
 	name  string
 	chars string
 }{
-	{"full", gfx.ShapeCharsetFull},
+	{"pro", gfx.ShapeCharsetPro},
 	{"editorial", gfx.ShapeCharsetEditorial},
 	{"clean", gfx.ShapeCharsetClean},
 	{"minimal", gfx.ShapeCharsetMinimal},
+	{"full", gfx.ShapeCharsetFull},
 }
 
 // ArtDemoModel is an interactive TUI Art, ASCII, Sub-Cell Canvas, and Dithering
@@ -515,17 +519,20 @@ func (m *ArtDemoModel) renderHeader(ctx pulse.FrameContext, root *gfx.Buffer, r 
 			root.WriteString(metaX+8, y, widget.TruncateToWidth(row.v, max(0, metaW-8)), st)
 		}
 
-		// Live dither kernel texture swatch bar on row r.Y+5.
+		// Live animated dither kernel texture swatch bar on row r.Y+5.
 		swatchY := r.Y + r.H - 2
 		if swatchY >= r.Y+4 && metaW >= 24 {
 			root.WriteString(metaX, swatchY, "SWATCH", dimSt)
 			sx := metaX + 8
 			sw := min(metaW-8, 48)
+			frame := uint64(0)
+			if !m.paused && ctx.Animated() {
+				frame = uint64(math.Round(math.Abs(m.art.Phase) * 14.0))
+			}
 			if sw >= 8 && !ctx.Caps.NoColor {
-				gfx.DitherGradientRect(root, sx, swatchY, sw, 1, ctx.Color(tok.BgBase), ctx.Color(tok.Primary), false, m.art.Dither, "")
-				// Overlay a subtle second half Primary -> Accent to inspect color dither transitions.
+				gfx.DitherGradientRectAnimated(root, sx, swatchY, sw, 1, ctx.Color(tok.BgBase), ctx.Color(tok.Primary), false, m.art.Dither, "", frame)
 				half := sw / 2
-				gfx.DitherGradientRect(root, sx+half, swatchY, sw-half, 1, ctx.Color(tok.Primary), ctx.Color(tok.Accent), false, m.art.Dither, "")
+				gfx.DitherGradientRectAnimated(root, sx+half, swatchY, sw-half, 1, ctx.Color(tok.Primary), ctx.Color(tok.Accent), false, m.art.Dither, "", frame)
 			} else if sw >= 8 {
 				gfx.DitherGradientRect(root, sx, swatchY, sw, 1, gfx.NoColor(), gfx.NoColor(), false, m.art.Dither, gfx.RampASCII)
 			}
@@ -664,14 +671,18 @@ func (m *ArtDemoModel) inspectorLayer(ctx pulse.FrameContext, canvasW, canvasH i
 			inner.WriteString(leftCol.X+9, y, widget.TruncateToWidth(ln.v, max(0, leftCol.W-9)), valSt)
 		}
 
-		// Live dither ramp bar inside inspector showing active kernel grain.
+		// Live animated dither ramp bar inside inspector showing active kernel grain.
 		if leftCol.H >= 9 && leftCol.W >= 14 {
 			rampY := leftCol.H - 3
 			inner.WriteString(leftCol.X+1, rampY, "RAMP", dimSt)
 			rw := max(4, leftCol.W-9)
 			tmp := gfx.NewBuffer(rw, 1)
+			frame := uint64(0)
+			if !m.paused && ctx.Animated() {
+				frame = uint64(math.Round(math.Abs(m.art.Phase) * 14.0))
+			}
 			if !ctx.Caps.NoColor {
-				gfx.DitherGradientRect(tmp, 0, 0, rw, 1, ctx.Color(tok.BgBase), ctx.Color(tok.Accent), false, m.art.Dither, "")
+				gfx.DitherGradientRectAnimated(tmp, 0, 0, rw, 1, ctx.Color(tok.BgBase), ctx.Color(tok.Accent), false, m.art.Dither, "", frame)
 			} else {
 				gfx.DitherGradientRect(tmp, 0, 0, rw, 1, gfx.NoColor(), gfx.NoColor(), false, m.art.Dither, gfx.RampASCII)
 			}
@@ -721,29 +732,31 @@ func (m *ArtDemoModel) material() gfx.Material {
 func (m *ArtDemoModel) artCanvasSummary() string {
 	if m.hasMedia {
 		if m.player.IsAnimated() {
-			return fmt.Sprintf("6D+10D Shape ASCII · %d frames", m.player.FrameCount())
+			return fmt.Sprintf("4×8 Shape ASCII · %d frames", m.player.FrameCount())
 		}
-		return "6D+10D Shape ASCII · " + m.mediaName
+		return "4×8 Shape ASCII · " + m.mediaName
 	}
 	rm := m.art.RenderMode
 	if rm != gfx.ArtModeAuto {
 		return rm.String()
 	}
 	switch m.art.Kind {
-	case widget.ArtPlasma, widget.ArtSphere, widget.ArtTorus:
-		return "W×2H HalfBlock"
+	case widget.ArtPlasma:
+		return "2W×3H Sextant"
+	case widget.ArtSphere, widget.ArtTorus:
+		return "2W×4H Braille HD"
 	case widget.ArtShapeMetaballs, widget.ArtShapeSilhouette:
-		return "6D+10D Shape ASCII"
+		return "4×8 Shape ASCII"
 	case widget.ArtFlowField:
 		return "Directional ASCII"
 	case widget.ArtDitherCompare:
-		return "8-Kernel Strip"
+		return "2W×4H Animated Braille"
 	case widget.ArtContour, widget.ArtWave:
 		return "2W×4H Braille"
 	case widget.ArtDitherGradient:
-		return "Shade Ramp"
+		return "Animated Dither Ramp"
 	default:
-		return "HalfBlock"
+		return "2W×3H Sextant"
 	}
 }
 

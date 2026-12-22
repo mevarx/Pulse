@@ -66,6 +66,9 @@ func (m ShapeFitMode) String() string {
 const (
 	// ShapeCharsetFull includes all 95 printable ASCII glyphs (U+0020..U+007E).
 	ShapeCharsetFull = ""
+	// ShapeCharsetPro is a clean, clutter-free photographic ASCII set removing
+	// noisy brackets and digits so curves and gradients stay silky and cohesive.
+	ShapeCharsetPro = " .,'`^\":;~-_!|/\\()<>+*iIlrtcvunyoapbdqEAHMNWOB#@"
 	// ShapeCharsetEditorial is a high-contrast geometric glyph set tuned for
 	// crisp photographic silhouettes and minimal visual noise.
 	ShapeCharsetEditorial = " .,'`^:;!|\\/irtpyuEAEMWB@#$"
@@ -88,14 +91,14 @@ type ShapeASCIIOpts struct {
 	FgColor Color
 	// BgColor overrides backdrop color (defaults to pure #000000).
 	BgColor Color
-	// InternalContrast applies global per-cell contrast exponentiation (default 2.4).
+	// InternalContrast applies global per-cell contrast exponentiation (default 2.2).
 	InternalContrast float64
 	// ExternalContrast applies directional boundary sharpening using surrounding
-	// cells (default 2.8). Set to 0 to disable external sharpening.
+	// cells (default 2.6). Set to 0 to disable external sharpening.
 	ExternalContrast float64
 	// BlackPoint crushes luminance below this threshold cleanly to space (default 0.04).
 	BlackPoint float64
-	// WhitePoint lifts luminance above this threshold cleanly to 1.0 (default 0.96).
+	// WhitePoint lifts luminance above this threshold cleanly to 1.0 (default 0.94).
 	WhitePoint float64
 	// Gamma adjusts midtone response (default 1.0; < 1 brightens midtones).
 	Gamma float64
@@ -103,6 +106,8 @@ type ShapeASCIIOpts struct {
 	CellAspect float64
 	// Dither optionally adds subtle ordered noise before matching to soften flat bands.
 	Dither DitherMode
+	// Frame drives temporal animated dithering when Dither != DitherNone.
+	Frame uint64
 	// Invert flips luminance (useful when rendering dark ink onto a light background).
 	Invert bool
 	// AutoLevels stretches frame luminance to span [0, 1] using 1%/99% percentiles.
@@ -110,18 +115,18 @@ type ShapeASCIIOpts struct {
 }
 
 // DefaultShapeASCIIOpts returns tuned defaults producing razor-sharp,
-// high-contrast shape-matched ASCII art with pure black backdrops.
+// clutter-free, high-contrast shape-matched ASCII art with pure black backdrops.
 func DefaultShapeASCIIOpts() ShapeASCIIOpts {
 	return ShapeASCIIOpts{
 		ColorMode:        ShapeMono,
 		FitMode:          ShapeFitCover,
-		Charset:          ShapeCharsetFull,
+		Charset:          ShapeCharsetPro,
 		FgColor:          RGB(245, 247, 250),
 		BgColor:          RGB(0, 0, 0),
-		InternalContrast: 2.4,
-		ExternalContrast: 2.8,
-		BlackPoint:       0.05,
-		WhitePoint:       0.95,
+		InternalContrast: 2.2,
+		ExternalContrast: 2.6,
+		BlackPoint:       0.04,
+		WhitePoint:       0.94,
 		Gamma:            1.0,
 		CellAspect:       2.0,
 		Dither:           DitherNone,
@@ -265,10 +270,10 @@ func RenderImageShapeASCII(dst *Buffer, x, y, w, h int, img image.Image, opts Sh
 	}
 	opts = normalizeShapeOpts(opts)
 
-	// Supersample at 2×4 per cell for silky sub-cell circle integration while
-	// staying fast for real-time 20-30 fps animations.
-	const subX = 2
-	const subY = 4
+	// Supersample at 4×8 per cell for razor-sharp sub-cell circle integration
+	// and fine curve/edge fidelity across any photograph or animation frame.
+	const subX = 4
+	const subY = 8
 	sw, sh := w*subX, h*subY
 
 	// Compute aspect-preserving fit inside (w, h) respecting cell aspect (2:1).
@@ -566,7 +571,8 @@ func renderSupersampledShapeASCII(dst *Buffer, x, y, w, h int, grid *PixelGrid, 
 			for i := 0; i < 6; i++ {
 				val := sampleDisc(cx, cy, internalCircles[i][0], internalCircles[i][1])
 				if opts.Dither != DitherNone {
-					val = clamp01(val + (OrderedThreshold(cx*2+(i&1), cy*3+(i/2), opts.Dither)-0.5)*0.12)
+					th := OrderedThresholdAnimated(cx*2+(i&1), cy*3+(i/2), opts.Frame, opts.Dither)
+					val = clamp01(val + (th-0.5)*0.14)
 				}
 				vec[i] = val
 				if val > maxV {
@@ -588,16 +594,15 @@ func renderSupersampledShapeASCII(dst *Buffer, x, y, w, h int, grid *PixelGrid, 
 					extB := sampleDisc(cx, cy, externalNeighbors[i][1][0], externalNeighbors[i][1][1])
 					extMax := max(vec[i], max(extA, extB))
 					if extMax > 1e-4 {
-						// Blend softly with internal norm so interiors stay solid.
 						ratio := vec[i] / extMax
 						sharpened := math.Pow(ratio, opts.ExternalContrast) * vec[i]
-						vec[i] = 0.55*vec[i] + 0.45*sharpened
+						vec[i] = 0.50*vec[i] + 0.50*sharpened
 					}
 				}
 			}
 
-			// Stage 2: Global per-cell contrast exponentiation (keeps MW@# solid
-			// inside bright regions while letting edges snap sharply to ticks/slashes).
+			// Stage 2: Global per-cell contrast exponentiation (keeps dense blocks
+			// solid inside bright regions while edges snap cleanly to strokes).
 			if maxV > 1e-4 && opts.InternalContrast != 1.0 {
 				invMax := 1.0 / maxV
 				for i := 0; i < 6; i++ {
@@ -606,9 +611,14 @@ func renderSupersampledShapeASCII(dst *Buffer, x, y, w, h int, grid *PixelGrid, 
 				}
 			}
 
-			// Match against calibrated 6D glyph shape table (squared Euclidean distance).
+			// Weighted 6D shape + total-density + horizontal/vertical edge gradient
+			// matching so curves stay continuous and smooth instead of picking noisy glyphs.
 			v0, v1, v2 := float32(vec[0]), float32(vec[1]), float32(vec[2])
 			v3, v4, v5 := float32(vec[3]), float32(vec[4]), float32(vec[5])
+			vSum := (v0 + v1 + v2 + v3 + v4 + v5) * (1.0 / 6.0)
+			vGX := (v1 + v3 + v5) - (v0 + v2 + v4)
+			vGY := (v4 + v5) - (v0 + v1)
+
 			bestRune := ' '
 			bestDist := float32(math.MaxFloat32)
 			for i := range candidates {
@@ -619,7 +629,14 @@ func renderSupersampledShapeASCII(dst *Buffer, x, y, w, h int, grid *PixelGrid, 
 				d3 := v3 - g.v[3]
 				d4 := v4 - g.v[4]
 				d5 := v5 - g.v[5]
-				d := d0*d0 + d1*d1 + d2*d2 + d3*d3 + d4*d4 + d5*d5
+				shapeD := d0*d0 + d1*d1 + d2*d2 + d3*d3 + d4*d4 + d5*d5
+				gSum := (g.v[0] + g.v[1] + g.v[2] + g.v[3] + g.v[4] + g.v[5]) * (1.0 / 6.0)
+				dSum := vSum - gSum
+				gGX := (g.v[1] + g.v[3] + g.v[5]) - (g.v[0] + g.v[2] + g.v[4])
+				gGY := (g.v[4] + g.v[5]) - (g.v[0] + g.v[1])
+				dGX := vGX - gGX
+				dGY := vGY - gGY
+				d := shapeD + 0.50*dSum*dSum + 0.14*(dGX*dGX+dGY*dGY)
 				if d < bestDist {
 					bestDist = d
 					bestRune = g.r

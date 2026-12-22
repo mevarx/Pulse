@@ -169,12 +169,13 @@ var brailleBits = [4][2]uint8{
 // BrailleCanvas is a 2W × 4H sub-cell dot canvas rendered using Unicode Braille
 // patterns (U+2800..U+28FF) with optional per-cell foreground colors.
 type BrailleCanvas struct {
-	CellW  int
-	CellH  int
-	Width  int
-	Height int
-	cells  []uint8
-	colors []Color
+	CellW    int
+	CellH    int
+	Width    int
+	Height   int
+	cells    []uint8
+	colors   []Color
+	bgColors []Color
 }
 
 // NewBrailleCanvas allocates a BrailleCanvas covering cellW × cellH terminal
@@ -211,11 +212,18 @@ func (b *BrailleCanvas) Resize(cellW, cellH int) {
 	n := cellW * cellH
 	nextCells := make([]uint8, n)
 	nextColors := make([]Color, n)
+	var nextBg []Color
+	if len(b.bgColors) > 0 {
+		nextBg = make([]Color, n)
+	}
 	copyW := min(b.CellW, cellW)
 	copyH := min(b.CellH, cellH)
 	for cy := 0; cy < copyH; cy++ {
 		copy(nextCells[cy*cellW:cy*cellW+copyW], b.cells[cy*b.CellW:cy*b.CellW+copyW])
 		copy(nextColors[cy*cellW:cy*cellW+copyW], b.colors[cy*b.CellW:cy*b.CellW+copyW])
+		if len(nextBg) > 0 {
+			copy(nextBg[cy*cellW:cy*cellW+copyW], b.bgColors[cy*b.CellW:cy*b.CellW+copyW])
+		}
 	}
 	b.CellW = cellW
 	b.CellH = cellH
@@ -223,12 +231,16 @@ func (b *BrailleCanvas) Resize(cellW, cellH int) {
 	b.Height = cellH * 4
 	b.cells = nextCells
 	b.colors = nextColors
+	b.bgColors = nextBg
 }
 
 // Clear clears all dots and per-cell colors without reallocating.
 func (b *BrailleCanvas) Clear() {
 	clear(b.cells)
 	clear(b.colors)
+	if len(b.bgColors) > 0 {
+		clear(b.bgColors)
+	}
 }
 
 // Set enables or disables the Braille dot at sub-cell coordinate (px, py).
@@ -265,6 +277,21 @@ func (b *BrailleCanvas) SetColor(px, py int, c Color) {
 	if c.IsSet() {
 		b.cells[idx] |= brailleBits[py&3][px&1]
 	}
+}
+
+// SetCellColors assigns exact foreground, background, and 8-bit dot mask for
+// cell (cx, cy), enabling rich dual-color 2×4 micro-pixel rendering.
+func (b *BrailleCanvas) SetCellColors(cx, cy int, mask uint8, fg, bg Color) {
+	if cx < 0 || cy < 0 || cx >= b.CellW || cy >= b.CellH {
+		return
+	}
+	if len(b.bgColors) == 0 {
+		b.bgColors = make([]Color, b.CellW*b.CellH)
+	}
+	idx := cy*b.CellW + cx
+	b.cells[idx] = mask
+	b.colors[idx] = fg
+	b.bgColors[idx] = bg
 }
 
 // DrawLine draws an integer Bresenham line of dots from (x0, y0) to (x1, y1).
@@ -320,11 +347,12 @@ func (b *BrailleCanvas) DrawPolyline(pts [][2]int) {
 }
 
 // Render writes b onto dst at cell coordinate (x, y) using st (overriding Fg
-// per cell whenever SetColor was applied).
+// per cell whenever SetColor was applied, and Bg whenever SetCellColors was used).
 func (b *BrailleCanvas) Render(dst *Buffer, x, y int, st Style) {
 	if b == nil || dst == nil || b.CellW <= 0 || b.CellH <= 0 || dst.Width <= 0 || dst.Height <= 0 {
 		return
 	}
+	hasBg := len(b.bgColors) == len(b.cells)
 	cxStart := max(0, -x)
 	cyStart := max(0, -y)
 	cxEnd := min(b.CellW, dst.Width-x)
@@ -338,10 +366,208 @@ func (b *BrailleCanvas) Render(dst *Buffer, x, y int, st Style) {
 			if col := b.colors[idx]; col.IsSet() {
 				cellSt.Fg = col
 			}
+			if hasBg {
+				if bg := b.bgColors[idx]; bg.IsSet() {
+					cellSt.Bg = bg
+				}
+			}
 			r := rune(0x2800) | rune(b.cells[idx])
 			dst.setCellWithWidth(x+cx, dy, r, 1, cellSt)
 		}
 	}
+}
+
+// sextantRunes maps 6-bit masks (bit0=TL, bit1=TR, bit2=ML, bit3=MR, bit4=BL,
+// bit5=BR) to exact Unicode 13 Symbols for Legacy Computing block sextants.
+var sextantRunes = [64]rune{
+	' ', 0x1FB00, 0x1FB01, 0x1FB02, 0x1FB03, 0x1FB04, 0x1FB05, 0x1FB06,
+	0x1FB07, 0x1FB08, 0x1FB09, 0x1FB0A, 0x1FB0B, 0x1FB0C, 0x1FB0D, 0x1FB0E,
+	0x1FB0F, 0x1FB10, 0x1FB11, 0x1FB12, 0x1FB13, '▌', 0x1FB14, 0x1FB15,
+	0x1FB16, 0x1FB17, 0x1FB18, 0x1FB19, 0x1FB1A, 0x1FB1B, 0x1FB1C, 0x1FB1D,
+	0x1FB1E, 0x1FB1F, 0x1FB20, 0x1FB21, 0x1FB22, 0x1FB23, 0x1FB24, 0x1FB25,
+	0x1FB26, 0x1FB27, '▐', 0x1FB28, 0x1FB29, 0x1FB2A, 0x1FB2B, 0x1FB2C,
+	0x1FB2D, 0x1FB2E, 0x1FB2F, 0x1FB30, 0x1FB31, 0x1FB32, 0x1FB33, 0x1FB34,
+	0x1FB35, 0x1FB36, 0x1FB37, 0x1FB38, 0x1FB39, 0x1FB3A, 0x1FB3B, '█',
+}
+
+// SextantCanvas is a 2W × 3H solid sub-cell pixel canvas (3× finer than
+// half-blocks with zero dot gaps) rendered using Unicode 13 block sextants and
+// optimal per-cell 2-color k-means/luminance splitting.
+type SextantCanvas struct {
+	CellW  int
+	CellH  int
+	Width  int
+	Height int
+	Pixels []Color
+}
+
+// NewSextantCanvas allocates a SextantCanvas covering cellW × cellH terminal
+// cells (2*cellW × 3*cellH solid sub-pixels).
+func NewSextantCanvas(cellW, cellH int) *SextantCanvas {
+	if cellW < 0 {
+		cellW = 0
+	}
+	if cellH < 0 {
+		cellH = 0
+	}
+	w := cellW * 2
+	h := cellH * 3
+	return &SextantCanvas{
+		CellW:  cellW,
+		CellH:  cellH,
+		Width:  w,
+		Height: h,
+		Pixels: make([]Color, w*h),
+	}
+}
+
+// Set writes col at sub-pixel (px, py). Out-of-bounds writes are ignored.
+func (s *SextantCanvas) Set(px, py int, col Color) {
+	if px < 0 || py < 0 || px >= s.Width || py >= s.Height {
+		return
+	}
+	s.Pixels[py*s.Width+px] = col
+}
+
+// Render splits every 2×3 pixel block into its optimal two representative
+// colors (fg/bg) and emits the matching Unicode 13 sextant glyph onto dst.
+func (s *SextantCanvas) Render(dst *Buffer, x, y int) {
+	if s == nil || dst == nil || s.CellW <= 0 || s.CellH <= 0 || dst.Width <= 0 || dst.Height <= 0 {
+		return
+	}
+	cxStart := max(0, -x)
+	cyStart := max(0, -y)
+	cxEnd := min(s.CellW, dst.Width-x)
+	cyEnd := min(s.CellH, dst.Height-y)
+	for cy := cyStart; cy < cyEnd; cy++ {
+		dy := y + cy
+		py0 := cy * 3
+		for cx := cxStart; cx < cxEnd; cx++ {
+			px0 := cx * 2
+			r, st := packSextantCell(s.Pixels, s.Width, px0, py0)
+			dst.setCellWithWidth(x+cx, dy, r, 1, st)
+		}
+	}
+}
+
+// packSextantCell computes the optimal 2-color partition of a 2×3 block using
+// Rec.709 luminance thresholding (zero allocations, exact 6-bit mask).
+func packSextantCell(pixels []Color, stride, px0, py0 int) (rune, Style) {
+	var rgb [6][3]uint8
+	var lum [6]float32
+	minL, maxL := float32(1e9), float32(-1e9)
+	for row := 0; row < 3; row++ {
+		base := (py0+row)*stride + px0
+		for col := 0; col < 2; col++ {
+			i := row*2 + col
+			r, g, b := pixels[base+col].ToRGB()
+			rgb[i] = [3]uint8{r, g, b}
+			l := 0.2126*float32(r) + 0.7152*float32(g) + 0.0722*float32(b)
+			lum[i] = l
+			if l < minL {
+				minL = l
+			}
+			if l > maxL {
+				maxL = l
+			}
+		}
+	}
+
+	// Uniform block: emit clean solid space with average color.
+	if maxL-minL < 3.0 {
+		var sr, sg, sb uint32
+		for i := 0; i < 6; i++ {
+			sr += uint32(rgb[i][0])
+			sg += uint32(rgb[i][1])
+			sb += uint32(rgb[i][2])
+		}
+		return ' ', Style{Bg: RGB(uint8((sr+3)/6), uint8((sg+3)/6), uint8((sb+3)/6))}
+	}
+
+	thresh := 0.5 * (minL + maxL)
+	var mask uint8
+	var fr, fg, fb, fn uint32
+	var br, bg, bb, bn uint32
+	for i := 0; i < 6; i++ {
+		if lum[i] >= thresh {
+			mask |= 1 << uint(i)
+			fr += uint32(rgb[i][0])
+			fg += uint32(rgb[i][1])
+			fb += uint32(rgb[i][2])
+			fn++
+		} else {
+			br += uint32(rgb[i][0])
+			bg += uint32(rgb[i][1])
+			bb += uint32(rgb[i][2])
+			bn++
+		}
+	}
+	fgCol := RGB(uint8((fr+fn/2)/max(1, fn)), uint8((fg+fn/2)/max(1, fn)), uint8((fb+fn/2)/max(1, fn)))
+	bgCol := RGB(uint8((br+bn/2)/max(1, bn)), uint8((bg+bn/2)/max(1, bn)), uint8((bb+bn/2)/max(1, bn)))
+	if mask == 63 {
+		return ' ', Style{Bg: fgCol}
+	}
+	if mask == 0 {
+		return ' ', Style{Bg: bgCol}
+	}
+	return sextantRunes[mask], Style{Fg: fgCol, Bg: bgCol}
+}
+
+// packBrailleDualCell partitions a 2×4 block (8 micro-pixels!) into optimal
+// foreground and background colors and returns the exact Braille rune + Style.
+func packBrailleDualCell(pixels []Color, stride, px0, py0 int) (rune, Style) {
+	var rgb [8][3]uint8
+	var lum [8]float32
+	minL, maxL := float32(1e9), float32(-1e9)
+	for row := 0; row < 4; row++ {
+		base := (py0+row)*stride + px0
+		for col := 0; col < 2; col++ {
+			i := row*2 + col
+			r, g, b := pixels[base+col].ToRGB()
+			rgb[i] = [3]uint8{r, g, b}
+			l := 0.2126*float32(r) + 0.7152*float32(g) + 0.0722*float32(b)
+			lum[i] = l
+			if l < minL {
+				minL = l
+			}
+			if l > maxL {
+				maxL = l
+			}
+		}
+	}
+	if maxL-minL < 2.5 {
+		var sr, sg, sb uint32
+		for i := 0; i < 8; i++ {
+			sr += uint32(rgb[i][0])
+			sg += uint32(rgb[i][1])
+			sb += uint32(rgb[i][2])
+		}
+		return ' ', Style{Bg: RGB(uint8((sr+4)/8), uint8((sg+4)/8), uint8((sb+4)/8))}
+	}
+	thresh := 0.5 * (minL + maxL)
+	var mask uint8
+	var fr, fg, fb, fn uint32
+	var br, bg, bb, bn uint32
+	for row := 0; row < 4; row++ {
+		for col := 0; col < 2; col++ {
+			i := row*2 + col
+			if lum[i] >= thresh {
+				mask |= brailleBits[row][col]
+				fr += uint32(rgb[i][0])
+				fg += uint32(rgb[i][1])
+				fb += uint32(rgb[i][2])
+				fn++
+			} else {
+				br += uint32(rgb[i][0])
+				bg += uint32(rgb[i][1])
+				bb += uint32(rgb[i][2])
+				bn++
+			}
+		}
+	}
+	fgCol := RGB(uint8((fr+fn/2)/max(1, fn)), uint8((fg+fn/2)/max(1, fn)), uint8((fb+fn/2)/max(1, fn)))
+	bgCol := RGB(uint8((br+bn/2)/max(1, bn)), uint8((bg+bn/2)/max(1, bn)), uint8((bb+bn/2)/max(1, bn)))
+	return rune(0x2800) | rune(mask), Style{Fg: fgCol, Bg: bgCol}
 }
 
 // quadRunes maps 4-bit quadrant masks (bit0=TL, bit1=TR, bit2=BL, bit3=BR)

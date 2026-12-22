@@ -57,6 +57,9 @@ const (
 	ArtModeEdgeASCII
 	// ArtModeBlocks renders luminance through classic block shades ( ░▒▓█).
 	ArtModeBlocks
+	// ArtModeSextant renders 2W×3H solid Unicode 13 sub-cell pixels (3× finer
+	// than half-blocks with zero dot gaps).
+	ArtModeSextant
 )
 
 // String returns the canonical lowercase name of ArtRenderMode.
@@ -74,6 +77,8 @@ func (m ArtRenderMode) String() string {
 		return "edge-ascii"
 	case ArtModeBlocks:
 		return "blocks"
+	case ArtModeSextant:
+		return "sextant"
 	default:
 		return "auto"
 	}
@@ -337,16 +342,23 @@ func DrawTorus(dst *Buffer, x, y, w, h int, phase float64, palette []Color, dith
 		pal = defaultPal[:]
 	}
 
-	// Select native resolution for sub-cell modes.
+	// Select ultra-fine native resolution per render mode.
 	pw, ph := w, h
 	aspect := 2.0 // typical terminal cell height/width ratio
+	useShapeASCII := renderMode == ArtModeASCII || renderMode == ArtModeEdgeASCII
 	switch renderMode {
-	case ArtModeAuto, ArtModeHalfBlock:
-		pw, ph = w, h*2
-		aspect = 1.0 // W×2H half-block pixels are nearly square!
-	case ArtModeBraille:
+	case ArtModeAuto, ArtModeBraille:
 		pw, ph = w*2, h*4
+		aspect = 1.0 // 2×4 Braille dots are square!
+	case ArtModeSextant:
+		pw, ph = w*2, h*3
+		aspect = 4.0 / 3.0 // 2×3 sextant cell in 1:2 terminal space
+	case ArtModeHalfBlock:
+		pw, ph = w, h*2
 		aspect = 1.0
+	case ArtModeASCII, ArtModeEdgeASCII:
+		pw, ph = w*4, h*8
+		aspect = 1.0 // 4×8 supersampled shape-ASCII grid!
 	}
 
 	grid := NewPixelGrid(pw, ph)
@@ -383,10 +395,10 @@ func DrawTorus(dst *Buffer, x, y, w, h int, phase float64, palette []Color, dith
 		r2 = 2.35 // major radius (ring radius — generous crisp hole)
 		k2 = 5.6  // camera distance
 	)
-	scaleY := float64(ph) * 0.56
+	scaleY := float64(ph) * 0.45
 	scaleX := scaleY * aspect
-	if float64(pw)*0.48 < scaleX {
-		scaleX = float64(pw) * 0.48
+	if float64(pw)*0.44 < scaleX {
+		scaleX = float64(pw) * 0.44
 		scaleY = scaleX / aspect
 	}
 	k1x := scaleX * k2 / (r1 + r2)
@@ -394,19 +406,19 @@ func DrawTorus(dst *Buffer, x, y, w, h int, phase float64, palette []Color, dith
 	cx := float64(pw) * 0.5
 	cy := float64(ph) * 0.5
 
-	// Directional key light (normalized upper-left-front).
-	lx, ly, lz := -0.44, -0.58, 0.68
-	// Halfway vector for Blinn-Phong specular highlight (view dir = 0,0,1).
-	hx, hy, hz := lx, ly, lz+1.0
+	// Directional key light (normalized upper-left-front; -Z points toward camera).
+	lx, ly, lz := -0.45, 0.58, -0.68
+	// Halfway vector for Blinn-Phong specular highlight (view dir = 0,0,-1).
+	hx, hy, hz := lx, ly, lz-1.0
 	hLen := math.Sqrt(hx*hx + hy*hy + hz*hz)
 	hx, hy, hz = hx/hLen, hy/hLen, hz/hLen
 
-	// Adaptive sampling step ensures solid coverage even at large terminal sizes.
-	thetaStep := 0.06
-	phiStep := 0.022
-	if pw*ph > 20000 {
-		thetaStep = 0.045
-		phiStep = 0.018
+	// High-density sampling prevents pinholes even in 4×8 supersampled ASCII.
+	thetaStep := 0.042
+	phiStep := 0.015
+	if pw*ph > 25000 {
+		thetaStep = 0.028
+		phiStep = 0.009
 	}
 
 	for theta := 0.0; theta < 2*math.Pi; theta += thetaStep {
@@ -417,7 +429,6 @@ func DrawTorus(dst *Buffer, x, y, w, h int, phase float64, palette []Color, dith
 		for phi := 0.0; phi < 2*math.Pi; phi += phiStep {
 			cosP, sinP := math.Cos(phi), math.Sin(phi)
 
-			// 3D position after X (rotA) and Z (rotB) rotation.
 			px := circleX*(cosB*cosP+sinA*sinB*sinP) - circleY*cosA*sinB
 			py := circleX*(sinB*cosP-sinA*cosB*sinP) + circleY*cosA*cosB
 			pz := k2 + cosA*circleX*sinP + circleY*sinA
@@ -436,19 +447,16 @@ func DrawTorus(dst *Buffer, x, y, w, h int, phase float64, palette []Color, dith
 				continue
 			}
 
-			// Rotated outward surface normal (facing camera when nz > 0).
 			nx := cosT*(cosB*cosP+sinA*sinB*sinP) - sinT*cosA*sinB
 			ny := cosT*(sinB*cosP-sinA*cosB*sinP) + sinT*cosA*cosB
 			nz := cosA*cosT*sinP + sinT*sinA
 			ndotl := max(0.0, nx*lx+ny*ly+nz*lz)
 			ndoth := max(0.0, nx*hx+ny*hy+nz*hz)
-			spec := math.Pow(ndoth, 16.0) * 0.42
-			// Subtle Fresnel rim glow highlights silhouette curves.
-			viewDot := clamp01(nz)
-			rim := math.Pow(1.0-viewDot, 2.8) * 0.30
-			// Depth fog softly pushes the back ring into the background.
+			spec := math.Pow(ndoth, 22.0) * 0.72
+			viewDot := clamp01(-nz)
+			rim := math.Pow(1.0-viewDot, 3.0) * 0.30
 			depth := clamp01((ooz - 1.0/(k2+r2+r1)) / (1.0/(k2-r2-r1) - 1.0/(k2+r2+r1)))
-			shade := clamp01((0.24 + 0.68*ndotl + spec + rim) * (0.58 + 0.42*depth))
+			shade := clamp01((0.06 + 0.76*ndotl + spec + rim) * (0.42 + 0.58*depth))
 
 			zbuf[idx] = float32(ooz)
 			lumBuf[idx] = float32(shade)
@@ -457,7 +465,33 @@ func DrawTorus(dst *Buffer, x, y, w, h int, phase float64, palette []Color, dith
 		}
 	}
 
-	renderArtGridRamp(dst, x, y, w, h, grid, lumBuf, pal, dither, renderMode, true, " .,-~:;=!*#$@", 0.34)
+	frame := uint64(math.Round(math.Abs(phase) * 12.0))
+	if useShapeASCII {
+		opts := DefaultShapeASCIIOpts()
+		opts.Charset = ShapeCharsetPro
+		opts.ColorMode = ShapeTrueColor
+		if bgCol.RelativeLuminance() > 0.45 {
+			opts.ColorMode = ShapeMono
+			opts.FgColor = pal[len(pal)-1]
+		}
+		opts.BgColor = bgCol
+		opts.Dither = dither
+		opts.Frame = frame
+		opts.InternalContrast = 1.95
+		opts.ExternalContrast = 2.25
+		opts.Gamma = 0.95
+		opts.BlackPoint = 0.08
+		opts.WhitePoint = 0.90
+		opts.AutoLevels = false
+		renderSupersampledShapeASCII(dst, x, y, w, h, grid, 4, 8, normalizeShapeOpts(opts))
+		return
+	}
+
+	effMode := renderMode
+	if effMode == ArtModeAuto {
+		effMode = ArtModeBraille
+	}
+	renderArtGridRampAnim(dst, x, y, w, h, grid, lumBuf, pal, dither, effMode, true, RampASCII, 0.32, frame)
 }
 
 // DrawFlowField renders an animated curl-like vector flow field into (x, y, w, h)
@@ -678,8 +712,9 @@ func DrawDitherCompare(dst *Buffer, x, y, w, h int, phase float64, palette []Col
 	if len(pal) >= 3 {
 		midColor = pal[1]
 	}
-	// Smooth subtle accent shift driven by phase without jagged vertical row notches.
-	shift := 0.04 * math.Sin(phase*0.8)
+	// Smooth animated wave & temporal frame index so every kernel visibly shimmers!
+	frame := uint64(math.Round(math.Abs(phase) * 14.0))
+	shift := 0.06 * math.Sin(phase*0.85)
 
 	ry := y
 	for i, e := range entries {
@@ -690,7 +725,6 @@ func DrawDitherCompare(dst *Buffer, x, y, w, h int, phase float64, palette []Col
 		if i < rem {
 			stripH++
 		}
-		// Leave a crisp 1-row visual breathing gap when height allows.
 		drawH := stripH
 		if stripH >= 3 {
 			drawH = stripH - 1
@@ -713,13 +747,15 @@ func DrawDitherCompare(dst *Buffer, x, y, w, h int, phase float64, palette []Col
 			dst.WriteString(x+1, labelY, lbl+strings.Repeat(" ", max(0, labelW-2-len(lbl))), lStyle)
 		}
 
-		// Build a smooth horizontal perceptual gradient for direct side-by-side comparison.
-		grid := NewPixelGrid(barW, drawH*2)
-		invW := 1.0 / float64(max(1, barW-1))
-		for py := 0; py < drawH*2; py++ {
-			off := py * barW
-			for px := 0; px < barW; px++ {
-				t := clamp01(float64(px)*invW + shift)
+		// Render at 2W × 4H Braille micro-pixel resolution (4× finer pixels!).
+		pw, ph := barW*2, drawH*4
+		grid := NewPixelGrid(pw, ph)
+		invW := 1.0 / float64(max(1, pw-1))
+		for py := 0; py < ph; py++ {
+			off := py * pw
+			wave := 0.03 * math.Sin(float64(py)*0.45-phase*1.6)
+			for px := 0; px < pw; px++ {
+				t := clamp01(float64(px)*invW + shift + wave)
 				if t < 0.5 {
 					grid.Pixels[off+px] = LerpLAB(bg, midColor, t*2.0)
 				} else {
@@ -727,20 +763,68 @@ func DrawDitherCompare(dst *Buffer, x, y, w, h int, phase float64, palette []Col
 				}
 			}
 		}
-		ditherGridIntoSpace(grid, grid, pal, e.mode, linear)
-		hc := &HalfBlockCanvas{CellW: barW, CellH: drawH, Width: barW, Height: drawH * 2, Pixels: grid.Pixels}
-		hc.Render(dst, barX, ry)
+
+		if e.mode == DitherNone || e.mode.IsErrorDiffusion() {
+			ditherGridIntoSpace(grid, grid, pal, e.mode, linear)
+		} else {
+			// Temporally animated ordered / blue-noise / IGN dithering across 2×4 dots!
+			var palBuf [16][3]float32
+			palLen := min(len(pal), len(palBuf))
+			for pi := 0; pi < palLen; pi++ {
+				r8, g8, b8 := pal[pi].ToRGB()
+				if linear {
+					palBuf[pi] = [3]float32{srgbToLinLUT[r8], srgbToLinLUT[g8], srgbToLinLUT[b8]}
+				} else {
+					palBuf[pi] = [3]float32{float32(r8), float32(g8), float32(b8)}
+				}
+			}
+			spread := float32(orderedSpread(len(pal)))
+			if linear {
+				spread /= 255.0
+			}
+			for py := 0; py < ph; py++ {
+				off := py * pw
+				for px := 0; px < pw; px++ {
+					r8, g8, b8 := grid.Pixels[off+px].ToRGB()
+					th := float32(OrderedThresholdAnimated(px, py, frame, e.mode) - 0.5)
+					var r, g, b float32
+					if linear {
+						r = clamp01f(srgbToLinLUT[r8] + th*spread)
+						g = clamp01f(srgbToLinLUT[g8] + th*spread)
+						b = clamp01f(srgbToLinLUT[b8] + th*spread)
+					} else {
+						r = clamp255f(float32(r8) + th*spread)
+						g = clamp255f(float32(g8) + th*spread)
+						b = clamp255f(float32(b8) + th*spread)
+					}
+					idx := nearestPaletteIdx(r, g, b, palBuf[:palLen], linear)
+					grid.Pixels[off+px] = pal[idx]
+				}
+			}
+		}
+
+		// Pack every 2×4 micro-pixel block into crisp dual-color Braille dots!
+		for cy := 0; cy < drawH && ry+cy < dst.Height; cy++ {
+			for cx := 0; cx < barW && barX+cx < dst.Width; cx++ {
+				r, st := packBrailleDualCell(grid.Pixels, pw, cx*2, cy*4)
+				dst.setCellWithWidth(barX+cx, ry+cy, r, 1, st)
+			}
+		}
 		ry += stripH
 	}
 }
 
 // renderArtGrid routes a rendered PixelGrid + optional scalar luminance map
-// into dst using HalfBlock, Braille, ASCII, EdgeASCII, or Blocks.
+// into dst using HalfBlock, Sextant, Braille, ASCII, EdgeASCII, or Blocks.
 func renderArtGrid(dst *Buffer, x, y, w, h int, grid *PixelGrid, lumBuf []float32, pal []Color, dither DitherMode, renderMode ArtRenderMode, linear bool) {
-	renderArtGridRamp(dst, x, y, w, h, grid, lumBuf, pal, dither, renderMode, linear, RampASCIIDetailed, 0.22)
+	renderArtGridRampAnim(dst, x, y, w, h, grid, lumBuf, pal, dither, renderMode, linear, RampASCIIDetailed, 0.22, 0)
 }
 
 func renderArtGridRamp(dst *Buffer, x, y, w, h int, grid *PixelGrid, lumBuf []float32, pal []Color, dither DitherMode, renderMode ArtRenderMode, linear bool, asciiRamp string, edgeThresh float64) {
+	renderArtGridRampAnim(dst, x, y, w, h, grid, lumBuf, pal, dither, renderMode, linear, asciiRamp, edgeThresh, 0)
+}
+
+func renderArtGridRampAnim(dst *Buffer, x, y, w, h int, grid *PixelGrid, lumBuf []float32, pal []Color, dither DitherMode, renderMode ArtRenderMode, linear bool, asciiRamp string, edgeThresh float64, frame uint64) {
 	switch renderMode {
 	case ArtModeASCII, ArtModeEdgeASCII:
 		bg := Color{}
@@ -749,7 +833,6 @@ func renderArtGridRamp(dst *Buffer, x, y, w, h int, grid *PixelGrid, lumBuf []fl
 			bg = pal[0]
 			hi = pal[len(pal)-1]
 		}
-		// Lift lit pixel colors slightly away from bg so shadow-side ASCII strokes stay readable.
 		litGrid := grid
 		if bg.IsSet() && len(lumBuf) == len(grid.Pixels) {
 			litGrid = NewPixelGrid(grid.Width, grid.Height)
@@ -802,58 +885,76 @@ func renderArtGridRamp(dst *Buffer, x, y, w, h int, grid *PixelGrid, lumBuf []fl
 			}
 		}
 
+	case ArtModeSextant:
+		ditherOrderedAnimOrErrDiff(grid, lumBuf, pal, dither, linear, frame)
+		sc := &SextantCanvas{CellW: w, CellH: h, Width: w * 2, Height: h * 3, Pixels: grid.Pixels}
+		sc.Render(dst, x, y)
+
 	case ArtModeBraille:
-		bc := NewBrailleCanvas(w, h)
-		bw, bh := bc.Width, bc.Height
-		bg := pal[0]
-		dst.FillRect(x, y, w, h, ' ', Style{Bg: bg})
-		useErrDiff := dither.IsErrorDiffusion()
-		const maxStackW = 512
-		var stackErr [3][maxStackW]float32
-		var r0, r1, r2 []float32
-		if useErrDiff {
-			if bw <= maxStackW {
-				r0, r1, r2 = stackErr[0][:bw], stackErr[1][:bw], stackErr[2][:bw]
-			} else {
-				r0, r1, r2 = make([]float32, bw), make([]float32, bw), make([]float32, bw)
+		ditherOrderedAnimOrErrDiff(grid, lumBuf, pal, dither, linear, frame)
+		cxStart := max(0, -x)
+		cyStart := max(0, -y)
+		cxEnd := min(w, dst.Width-x)
+		cyEnd := min(h, dst.Height-y)
+		for cy := cyStart; cy < cyEnd; cy++ {
+			dy := y + cy
+			for cx := cxStart; cx < cxEnd; cx++ {
+				r, st := packBrailleDualCell(grid.Pixels, grid.Width, cx*2, cy*4)
+				dst.setCellWithWidth(x+cx, dy, r, 1, st)
 			}
 		}
-		for py := 0; py < bh; py++ {
-			off := py * bw
-			xStart, xEnd, step := 0, bw, 1
-			if useErrDiff && dither != DitherAtkinson && py&1 == 1 {
-				xStart, xEnd, step = bw-1, -1, -1
-			}
-			for px := xStart; px != xEnd; px += step {
-				lum := float64(lumBuf[off+px])
-				var on bool
-				if useErrDiff {
-					val := clamp01(lum + float64(r0[px]))
-					var q float64
-					if val >= 0.5 {
-						on = true
-						q = 1.0
-					}
-					spreadScalarErrMode(r0, r1, r2, px, py, bw, bh, step, float32(val-q), dither)
-				} else if dither == DitherNone {
-					on = lum >= 0.5
-				} else {
-					on = lum > OrderedThreshold(px, py, dither)
-				}
-				if on {
-					bc.SetColor(px, py, grid.Pixels[off+px])
-				}
-			}
-			if useErrDiff {
-				r0, r1, r2 = r1, r2, r0
-				clear(r2)
-			}
-		}
-		bc.Render(dst, x, y, Style{Fg: pal[len(pal)-1], Bg: bg})
 
 	default:
 		ditherGridIntoSpace(grid, grid, pal, dither, linear)
 		hc := &HalfBlockCanvas{CellW: w, CellH: h, Width: w, Height: h * 2, Pixels: grid.Pixels}
 		hc.Render(dst, x, y)
+	}
+}
+
+func ditherOrderedAnimOrErrDiff(grid *PixelGrid, lumBuf []float32, pal []Color, dither DitherMode, linear bool, frame uint64) {
+	if dither.IsErrorDiffusion() || dither == DitherNone {
+		ditherGridIntoSpace(grid, grid, pal, dither, linear)
+		return
+	}
+	pw, ph := grid.Width, grid.Height
+	var palBuf [32][3]float32
+	palLen := min(len(pal), len(palBuf))
+	for pi := 0; pi < palLen; pi++ {
+		r8, g8, b8 := pal[pi].ToRGB()
+		if linear {
+			palBuf[pi] = [3]float32{srgbToLinLUT[r8], srgbToLinLUT[g8], srgbToLinLUT[b8]}
+		} else {
+			palBuf[pi] = [3]float32{float32(r8), float32(g8), float32(b8)}
+		}
+	}
+	spread := float32(orderedSpread(len(pal)))
+	if linear {
+		// Gentle proportional linear spread prevents dark voids from erupting into static.
+		spread = float32(orderedSpread(len(pal)) / 800.0)
+	}
+	hasLum := len(lumBuf) == pw*ph
+	for py := 0; py < ph; py++ {
+		off := py * pw
+		for px := 0; px < pw; px++ {
+			if hasLum && lumBuf[off+px] <= 0.015 {
+				grid.Pixels[off+px] = pal[0]
+				continue
+			}
+			r8, g8, b8 := grid.Pixels[off+px].ToRGB()
+			th := float32(OrderedThresholdAnimated(px, py, frame, dither) - 0.5)
+			var r, g, b float32
+			if linear {
+				// Scale dither slightly by local luminance so dark shadows stay clean.
+				gain := float32(0.35 + 0.65*float64(max(r8, max(g8, b8)))/255.0)
+				r = clamp01f(srgbToLinLUT[r8] + th*spread*gain)
+				g = clamp01f(srgbToLinLUT[g8] + th*spread*gain)
+				b = clamp01f(srgbToLinLUT[b8] + th*spread*gain)
+			} else {
+				r = clamp255f(float32(r8) + th*spread)
+				g = clamp255f(float32(g8) + th*spread)
+				b = clamp255f(float32(b8) + th*spread)
+			}
+			grid.Pixels[off+px] = pal[nearestPaletteIdx(r, g, b, palBuf[:palLen], linear)]
+		}
 	}
 }

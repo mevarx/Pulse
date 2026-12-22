@@ -109,12 +109,13 @@ func TestArtDemoCycleArtDitherViewFontLinearAndInspector(t *testing.T) {
 		h.AssertContains(t, want.String())
 	}
 
-	// Cycle render modes (including Edge-ASCII & pure ASCII) via 'v'.
+	// Cycle render modes (including Braille HD, Sextant, Edge-ASCII & pure ASCII) via 'v'.
 	for _, want := range []gfx.ArtRenderMode{
+		gfx.ArtModeBraille,
+		gfx.ArtModeSextant,
 		gfx.ArtModeEdgeASCII,
 		gfx.ArtModeASCII,
 		gfx.ArtModeHalfBlock,
-		gfx.ArtModeBraille,
 		gfx.ArtModeBlocks,
 		gfx.ArtModeAuto,
 	} {

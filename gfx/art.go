@@ -216,11 +216,17 @@ func DrawPlasmaMode(dst *Buffer, x, y, w, h int, phase float64, stops []Color, m
 		return
 	}
 
-	// Route non-half-block modes through shared ASCII / Blocks / Braille pipeline.
-	if renderMode == ArtModeASCII || renderMode == ArtModeEdgeASCII || renderMode == ArtModeBlocks || renderMode == ArtModeBraille {
+	// Route non-half-block modes through high-detail Sextant / Dual-Braille / ASCII / Blocks pipeline.
+	frame := uint64(math.Round(math.Abs(phase) * 14.0))
+	if renderMode == ArtModeASCII || renderMode == ArtModeEdgeASCII || renderMode == ArtModeBlocks || renderMode == ArtModeBraille || renderMode == ArtModeSextant {
 		pw, ph := w, h
-		if renderMode == ArtModeBraille {
+		switch renderMode {
+		case ArtModeBraille:
 			pw, ph = w*2, h*4
+		case ArtModeSextant:
+			pw, ph = w*2, h*3
+		case ArtModeASCII, ArtModeEdgeASCII:
+			pw, ph = w*4, h*8
 		}
 		grid := NewPixelGrid(pw, ph)
 		lumBuf := make([]float32, pw*ph)
@@ -237,7 +243,19 @@ func DrawPlasmaMode(dst *Buffer, x, y, w, h int, phase float64, stops []Color, m
 				grid.Pixels[off+px] = lut[lutIdx]
 			}
 		}
-		renderArtGrid(dst, x, y, w, h, grid, lumBuf, pal, mode, renderMode, linear)
+		if renderMode == ArtModeASCII || renderMode == ArtModeEdgeASCII {
+			opts := DefaultShapeASCIIOpts()
+			opts.Charset = ShapeCharsetPro
+			opts.ColorMode = ShapeTrueColor
+			opts.BgColor = pal[0]
+			opts.Dither = mode
+			opts.Frame = frame
+			opts.InternalContrast = 1.9
+			opts.ExternalContrast = 2.0
+			renderSupersampledShapeASCII(dst, x, y, w, h, grid, 4, 8, normalizeShapeOpts(opts))
+			return
+		}
+		renderArtGridRampAnim(dst, x, y, w, h, grid, lumBuf, pal, mode, renderMode, linear, RampASCIIDetailed, 0.22, frame)
 		return
 	}
 
@@ -262,9 +280,7 @@ func DrawPlasmaMode(dst *Buffer, x, y, w, h int, phase float64, stops []Color, m
 		return
 	}
 
-	// Ordered / un-dithered fast path: 0 B/op, 0 allocs/op.
-	// Quantize across a finer 16-band perceptual ramp when ordered dithering so
-	// gradients flow silkily instead of showing giant flat stop blocks.
+	// Ordered / un-dithered fast path: 0 B/op, 0 allocs/op, temporally animated!
 	stopCount := float64(len(pal) - 1)
 	useRefined := mode == DitherBlueNoise || mode == DitherIGN
 	refinedCount := float64(lutN - 1)
@@ -284,19 +300,16 @@ func DrawPlasmaMode(dst *Buffer, x, y, w, h int, phase float64, stops []Color, m
 				cTop = lut[max(0, min(lutN-1, int(vTop*refinedCount+0.5)))]
 				cBot = lut[max(0, min(lutN-1, int(vBot*refinedCount+0.5)))]
 			} else if useRefined {
-				// Blue noise / IGN dither across 16 perceptual sub-bands for silky aurora feel.
-				const bands = 15.0
-				thTop := OrderedThreshold(px, pyTop, mode) - 0.5
-				thBot := OrderedThreshold(px, pyBot, mode) - 0.5
+				const bands = 23.0
+				thTop := OrderedThresholdAnimated(px, pyTop, frame, mode) - 0.5
+				thBot := OrderedThresholdAnimated(px, pyBot, frame, mode) - 0.5
 				bTop := clamp01(math.Floor(vTop*bands+0.5+thTop) / bands)
 				bBot := clamp01(math.Floor(vBot*bands+0.5+thBot) / bands)
 				cTop = lut[max(0, min(lutN-1, int(bTop*refinedCount+0.5)))]
 				cBot = lut[max(0, min(lutN-1, int(bBot*refinedCount+0.5)))]
 			} else {
-				// Classic Bayer ordered dither between adjacent palette stops with subtle
-				// intermediate tone blending for crisp retro-modern texture.
-				iTop := max(0, min(len(pal)-1, int(math.Floor(vTop*stopCount+OrderedThreshold(px, pyTop, mode)))))
-				iBot := max(0, min(len(pal)-1, int(math.Floor(vBot*stopCount+OrderedThreshold(px, pyBot, mode)))))
+				iTop := max(0, min(len(pal)-1, int(math.Floor(vTop*stopCount+OrderedThresholdAnimated(px, pyTop, frame, mode)))))
+				iBot := max(0, min(len(pal)-1, int(math.Floor(vBot*stopCount+OrderedThresholdAnimated(px, pyBot, frame, mode)))))
 				cTop = pal[iTop]
 				cBot = pal[iBot]
 			}
@@ -311,19 +324,22 @@ func DrawPlasmaMode(dst *Buffer, x, y, w, h int, phase float64, stops []Color, m
 }
 
 func plasmaSample(nx, ny, phase float64) float64 {
-	// Gentle domain warping yields fluid aurora ribbons without boxy checker bands.
-	wx := nx + 0.08*math.Sin(ny*5.6+phase*0.55)
-	wy := ny + 0.08*math.Cos(nx*4.8-phase*0.45)
+	// Two-octave domain warping yields silky, fine aurora filaments and crisp
+	// high-frequency internal detail instead of giant flat color blobs.
+	wx := nx + 0.09*math.Sin(ny*6.4+phase*0.55) + 0.035*math.Cos(ny*15.0-phase*0.85)
+	wy := ny + 0.09*math.Cos(nx*5.8-phase*0.45) + 0.035*math.Sin(nx*14.0+phase*0.72)
 	dx := wx - 0.5
 	dy := wy - 0.5
-	s1 := math.Sin(wx*5.0 + phase*0.9)
-	s2 := math.Sin(wy*4.2 - phase*0.72)
-	s3 := math.Sin((wx+wy)*3.6 + phase*0.52)
-	s4 := math.Sin(math.Hypot(dx, dy)*8.5 - phase*1.05)
-	raw := 0.5 + 0.14*(s1+s2+s3+s4)
+	s1 := math.Sin(wx*7.5 + phase*0.9)
+	s2 := math.Sin(wy*6.2 - phase*0.72)
+	s3 := math.Sin((wx+wy)*5.4 + phase*0.52)
+	s4 := math.Sin(math.Hypot(dx, dy)*13.5 - phase*1.15)
+	// Crisp filament ridge harmonic.
+	s5 := 0.55 * math.Sin((wx*11.0-wy*9.0)+math.Cos(ny*8.0+phase*0.6)+phase*0.7)
+	raw := 0.5 + 0.125*(s1+s2+s3+s4+s5)
 	// Soft vignette keeps extreme edges harmonized with the base surface.
 	r2 := (nx-0.5)*(nx-0.5) + (ny-0.5)*(ny-0.5)
-	vig := 1.0 - 0.22*clamp01(r2*1.8)
+	vig := 1.0 - 0.20*clamp01(r2*1.8)
 	return clamp01(raw * vig)
 }
 
@@ -440,8 +456,12 @@ func DrawShadedSphereMode(dst *Buffer, x, y, w, h int, phase float64, palette []
 
 	pw, ph := w, h*2
 	switch renderMode {
-	case ArtModeASCII, ArtModeEdgeASCII, ArtModeBlocks:
+	case ArtModeASCII, ArtModeEdgeASCII:
+		pw, ph = w*4, h*8
+	case ArtModeBlocks:
 		pw, ph = w, h
+	case ArtModeSextant:
+		pw, ph = w*2, h*3
 	case ArtModeBraille:
 		pw, ph = w*2, h*4
 	}
@@ -452,10 +472,12 @@ func DrawShadedSphereMode(dst *Buffer, x, y, w, h int, phase float64, palette []
 	cy := float64(ph-1) * 0.5
 	radiusX := float64(pw) * 0.44
 	radiusY := float64(ph) * 0.44
-	if renderMode == ArtModeASCII || renderMode == ArtModeEdgeASCII || renderMode == ArtModeBlocks {
-		// Terminal cells are ~2:1 tall-to-wide, so double horizontal scale keeps the sphere round.
+	if renderMode == ArtModeBlocks {
 		radiusY = math.Min(float64(ph)*0.45, float64(pw)*0.225)
 		radiusX = radiusY * 2.0
+	} else if renderMode == ArtModeSextant {
+		radiusY = math.Min(float64(ph)*0.44, float64(pw)*0.33)
+		radiusX = radiusY * (4.0 / 3.0)
 	} else {
 		r := math.Min(float64(pw), float64(ph)) * 0.44
 		radiusX, radiusY = r, r
@@ -513,5 +535,20 @@ func DrawShadedSphereMode(dst *Buffer, x, y, w, h int, phase float64, palette []
 		}
 	}
 
-	renderArtGridRamp(dst, x, y, w, h, grid, lumBuf, pal, mode, renderMode, linear, RampASCII, 0.28)
+	frame := uint64(math.Round(math.Abs(phase) * 14.0))
+	if renderMode == ArtModeASCII || renderMode == ArtModeEdgeASCII {
+		opts := DefaultShapeASCIIOpts()
+		opts.Charset = ShapeCharsetPro
+		opts.ColorMode = ShapeTrueColor
+		if bgCol.RelativeLuminance() > 0.45 {
+			opts.ColorMode = ShapeMono
+			opts.FgColor = hiCol
+		}
+		opts.BgColor = bgCol
+		opts.Dither = mode
+		opts.Frame = frame
+		renderSupersampledShapeASCII(dst, x, y, w, h, grid, 4, 8, normalizeShapeOpts(opts))
+		return
+	}
+	renderArtGridRampAnim(dst, x, y, w, h, grid, lumBuf, pal, mode, renderMode, linear, RampASCII, 0.28, frame)
 }

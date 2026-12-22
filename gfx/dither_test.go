@@ -279,6 +279,66 @@ func TestRenderImageHalfBlockASCIIBrailleAndQuad(t *testing.T) {
 			t.Fatalf("expected non-empty quadrant glyphs in RenderImageQuad")
 		}
 	})
+
+	t.Run("sextant_and_braille_dual", func(t *testing.T) {
+		t.Parallel()
+		pal := []Color{RGB(12, 16, 28), RGB(80, 140, 230), RGB(180, 130, 240), RGB(240, 248, 255)}
+		sBuf := NewBuffer(20, 8)
+		RenderImageSextant(sBuf, 0, 0, 20, 8, img, ImageOpts{Dither: DitherBlueNoise, Palette: pal, LinearDither: true})
+		hasColor := false
+		for _, c := range sBuf.Cells {
+			if c.Style.Fg.IsSet() || c.Style.Bg.IsSet() {
+				hasColor = true
+				break
+			}
+		}
+		if !hasColor {
+			t.Fatal("expected RenderImageSextant to paint colored cells")
+		}
+
+		bBuf := NewBuffer(20, 8)
+		RenderImageBrailleDual(bBuf, 0, 0, 20, 8, img, ImageOpts{Dither: DitherBlueNoise, Palette: pal, LinearDither: true})
+		hasBraille := false
+		for _, c := range bBuf.Cells {
+			if c.Rune >= 0x2800 && c.Rune <= 0x28FF {
+				hasBraille = true
+				break
+			}
+		}
+		if !hasBraille {
+			t.Fatal("expected RenderImageBrailleDual to emit Braille cells")
+		}
+	})
+}
+
+func TestAnimatedTemporalDithering(t *testing.T) {
+	t.Parallel()
+
+	for _, mode := range []DitherMode{DitherBayer4, DitherBayer8, DitherBlueNoise, DitherIGN} {
+		f0 := OrderedThresholdAnimated(3, 5, 0, mode)
+		f1 := OrderedThresholdAnimated(3, 5, 1, mode)
+		if f0 < 0 || f0 >= 1 || f1 < 0 || f1 >= 1 {
+			t.Fatalf("mode %s threshold out of [0,1): f0=%v f1=%v", mode, f0, f1)
+		}
+		if f0 == f1 {
+			t.Fatalf("mode %s temporal threshold did not animate between frame 0 and 1", mode)
+		}
+	}
+
+	b0 := NewBuffer(24, 2)
+	b1 := NewBuffer(24, 2)
+	DitherGradientRectAnimated(b0, 0, 0, 24, 2, RGB(10, 14, 24), RGB(120, 190, 255), false, DitherBlueNoise, "", 0)
+	DitherGradientRectAnimated(b1, 0, 0, 24, 2, RGB(10, 14, 24), RGB(120, 190, 255), false, DitherBlueNoise, "", 7)
+	same := true
+	for i := range b0.Cells {
+		if b0.Cells[i] != b1.Cells[i] {
+			same = false
+			break
+		}
+	}
+	if same {
+		t.Error("expected DitherGradientRectAnimated to animate cells across frames")
+	}
 }
 
 func makeBenchGradientGrid(w, h int) (*PixelGrid, *PixelGrid, []Color) {

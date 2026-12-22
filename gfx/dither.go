@@ -191,6 +191,32 @@ func OrderedThreshold(x, y int, mode DitherMode) float64 {
 	}
 }
 
+// OrderedThresholdAnimated returns a temporally animated threshold in [0, 1)
+// using the golden-ratio (φ⁻¹) low-discrepancy sequence so ordered & blue-noise
+// dithering shimmers organically across animation frames with zero allocations.
+func OrderedThresholdAnimated(x, y int, frame uint64, mode DitherMode) float64 {
+	base := OrderedThreshold(x, y, mode)
+	if frame == 0 || mode == DitherNone {
+		return base
+	}
+	const invPhi = 0.6180339887498949
+	// Wrap frame modulo 64 so float64 precision remains exact forever.
+	f := float64(frame & 63)
+	// For Bayer tiles also drift sampling coordinates gently via coprime steps
+	// to break static screen-door feel.
+	if mode == DitherBayer2 || mode == DitherBayer4 || mode == DitherBayer8 {
+		base = OrderedThreshold(x+int(frame*3), y+int(frame*5), mode)
+	}
+	v := fract(base + f*invPhi)
+	if v >= 1.0 {
+		return 0.999999
+	}
+	if v < 0 {
+		return 0
+	}
+	return v
+}
+
 // DitherGrid quantizes src to palette using mode and returns a newly allocated
 // PixelGrid of the same dimensions.
 func DitherGrid(src *PixelGrid, palette []Color, mode DitherMode) *PixelGrid {
@@ -646,6 +672,59 @@ func DitherGradientRect(dst *Buffer, x, y, w, h int, from, to Color, vertical bo
 				}
 			}
 
+			if cTop == cBot {
+				dst.setCellWithWidth(col, row, ' ', 1, Style{Bg: cTop})
+			} else {
+				dst.setCellWithWidth(col, row, '▀', 1, Style{Fg: cTop, Bg: cBot})
+			}
+		}
+	}
+}
+
+// DitherGradientRectAnimated renders a temporally animated dithered gradient
+// across (x, y, w, h) at frame index frame. Ordered modes run with 0 allocs/op.
+func DitherGradientRectAnimated(dst *Buffer, x, y, w, h int, from, to Color, vertical bool, mode DitherMode, ramp string, frame uint64) {
+	if frame == 0 || mode == DitherNone || mode.IsErrorDiffusion() || ramp != "" {
+		DitherGradientRect(dst, x, y, w, h, from, to, vertical, mode, ramp)
+		return
+	}
+	if dst == nil || w <= 0 || h <= 0 || dst.Width <= 0 || dst.Height <= 0 {
+		return
+	}
+	x0 := max(0, x)
+	y0 := max(0, y)
+	x1 := min(dst.Width, x+w)
+	y1 := min(dst.Height, y+h)
+	if x0 >= x1 || y0 >= y1 {
+		return
+	}
+	wDenom := float64(max(1, w-1))
+	hDenom := float64(max(1, h*2-1))
+
+	for row := y0; row < y1; row++ {
+		pyTop := (row - y) * 2
+		pyBot := pyTop + 1
+		for col := x0; col < x1; col++ {
+			px := col - x
+			var tTop, tBot float64
+			if vertical {
+				tTop = float64(pyTop) / hDenom
+				tBot = float64(pyBot) / hDenom
+			} else {
+				tTop = float64(px) / wDenom
+				tBot = tTop
+			}
+			var cTop, cBot Color
+			if tTop > OrderedThresholdAnimated(px, pyTop, frame, mode) {
+				cTop = to
+			} else {
+				cTop = from
+			}
+			if tBot > OrderedThresholdAnimated(px, pyBot, frame, mode) {
+				cBot = to
+			} else {
+				cBot = from
+			}
 			if cTop == cBot {
 				dst.setCellWithWidth(col, row, ' ', 1, Style{Bg: cTop})
 			} else {
@@ -1151,6 +1230,51 @@ func RenderImageQuad(dst *Buffer, x, y, w, h int, img image.Image, opts ImageOpt
 	}
 
 	qc.Render(dst, x, y, st)
+}
+
+// RenderImageSextant resamples img to 2w × 3h solid Unicode 13 sextant
+// sub-pixels (3× finer than half-blocks with zero dot gaps) and renders onto
+// dst at (x, y).
+func RenderImageSextant(dst *Buffer, x, y, w, h int, img image.Image, opts ImageOpts) {
+	if dst == nil || img == nil || w <= 0 || h <= 0 {
+		return
+	}
+	grid := FromImage(img, w*2, h*3)
+	if len(opts.Palette) > 0 {
+		ditherGridIntoSpace(grid, grid, opts.Palette, opts.Dither, opts.LinearDither)
+	}
+	sc := &SextantCanvas{
+		CellW:  w,
+		CellH:  h,
+		Width:  w * 2,
+		Height: h * 3,
+		Pixels: grid.Pixels,
+	}
+	sc.Render(dst, x, y)
+}
+
+// RenderImageBrailleDual resamples img to 2w × 4h micro-pixels (4× finer than
+// half-blocks!) and packs every cell into optimal dual-color fg/bg Braille dots.
+func RenderImageBrailleDual(dst *Buffer, x, y, w, h int, img image.Image, opts ImageOpts) {
+	if dst == nil || img == nil || w <= 0 || h <= 0 || dst.Width <= 0 || dst.Height <= 0 {
+		return
+	}
+	bw, bh := w*2, h*4
+	grid := FromImage(img, bw, bh)
+	if len(opts.Palette) > 0 {
+		ditherGridIntoSpace(grid, grid, opts.Palette, opts.Dither, opts.LinearDither)
+	}
+	cxStart := max(0, -x)
+	cyStart := max(0, -y)
+	cxEnd := min(w, dst.Width-x)
+	cyEnd := min(h, dst.Height-y)
+	for cy := cyStart; cy < cyEnd; cy++ {
+		dy := y + cy
+		for cx := cxStart; cx < cxEnd; cx++ {
+			r, st := packBrailleDualCell(grid.Pixels, bw, cx*2, cy*4)
+			dst.setCellWithWidth(x+cx, dy, r, 1, st)
+		}
+	}
 }
 
 func pixelLuma(c Color) float64 {

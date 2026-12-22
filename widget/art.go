@@ -181,32 +181,41 @@ func (a *ArtBox) Render(ctx pulse.FrameContext, buf *gfx.Buffer) {
 
 	switch a.Kind {
 	case ArtPlasma:
+		bg := ctx.Color(tok.BgBase)
+		mid1 := ctx.Color(tok.BgSurface)
+		pri := ctx.Color(tok.Primary)
+		sec := ctx.Color(tok.Secondary)
+		acc := ctx.Color(tok.Accent)
 		stops := []gfx.Color{
-			ctx.Color(tok.BgBase),
-			ctx.Color(tok.BgSurface),
-			ctx.Color(tok.Primary),
-			ctx.Color(tok.Secondary),
-			ctx.Color(tok.Accent),
+			bg,
+			gfx.LerpLAB(bg, mid1, 0.5),
+			mid1,
+			gfx.LerpLAB(mid1, pri, 0.45),
+			pri,
+			gfx.LerpLAB(pri, sec, 0.5),
+			sec,
+			gfx.LerpLAB(sec, acc, 0.5),
+			acc,
 		}
 		if ctx.Caps.NoColor {
 			ramp := a.effectiveRamp(gfx.RampASCIIDetailed)
 			gfx.DitherGradientRect(buf, 0, 0, buf.Width, buf.Height, gfx.NoColor(), gfx.NoColor(), a.Vertical, a.Dither, ramp)
 			return
 		}
-		gfx.DrawPlasmaMode(buf, 0, 0, buf.Width, buf.Height, phase, stops, a.Dither, a.effectiveMode(gfx.ArtModeHalfBlock), a.LinearDither)
+		gfx.DrawPlasmaMode(buf, 0, 0, buf.Width, buf.Height, phase, stops, a.Dither, a.effectiveMode(gfx.ArtModeSextant), a.LinearDither)
 
 	case ArtTorus:
 		pal := a.themeSpherePalette(ctx)
 		if ctx.Caps.NoColor {
 			mode := a.effectiveMode(gfx.ArtModeEdgeASCII)
-			if mode == gfx.ArtModeHalfBlock {
+			if mode == gfx.ArtModeHalfBlock || mode == gfx.ArtModeSextant {
 				mode = gfx.ArtModeEdgeASCII
 			}
 			gfx.DrawTorus(buf, 0, 0, buf.Width, buf.Height, phase, pal, a.Dither, mode)
 			stripBufferColors(buf)
 			return
 		}
-		gfx.DrawTorus(buf, 0, 0, buf.Width, buf.Height, phase, pal, a.Dither, a.effectiveMode(gfx.ArtModeHalfBlock))
+		gfx.DrawTorus(buf, 0, 0, buf.Width, buf.Height, phase, pal, a.Dither, a.effectiveMode(gfx.ArtModeBraille))
 
 	case ArtFlowField:
 		pal := []gfx.Color{
@@ -257,7 +266,7 @@ func (a *ArtBox) Render(ctx pulse.FrameContext, buf *gfx.Buffer) {
 			return
 		}
 		pal := a.themeSpherePalette(ctx)
-		gfx.DrawShadedSphereMode(buf, 0, 0, buf.Width, buf.Height, phase, pal, a.Dither, a.effectiveMode(gfx.ArtModeHalfBlock), a.LinearDither)
+		gfx.DrawShadedSphereMode(buf, 0, 0, buf.Width, buf.Height, phase, pal, a.Dither, a.effectiveMode(gfx.ArtModeBraille), a.LinearDither)
 
 	case ArtDitherGradient:
 		from := ctx.Color(tok.BgBase)
@@ -271,7 +280,11 @@ func (a *ArtBox) Render(ctx pulse.FrameContext, buf *gfx.Buffer) {
 		case gfx.ArtModeBraille:
 			ramp = gfx.RampBraille
 		}
-		gfx.DitherGradientRect(buf, 0, 0, buf.Width, buf.Height, from, to, a.Vertical, a.Dither, ramp)
+		frame := uint64(0)
+		if ctx.Animated() && phase > 0 {
+			frame = uint64(phase * 14.0)
+		}
+		gfx.DitherGradientRectAnimated(buf, 0, 0, buf.Width, buf.Height, from, to, a.Vertical, a.Dither, ramp, frame)
 
 	case ArtShapeMetaballs:
 		opts := gfx.DefaultShapeASCIIOpts()
@@ -344,21 +357,34 @@ func (a *ArtBox) effectiveRamp(fallback string) string {
 
 func (a *ArtBox) themeSpherePalette(ctx pulse.FrameContext) []gfx.Color {
 	tok := ctx.Theme.Tokens
+	bg := ctx.Color(tok.BgBase)
+	pri := ctx.Color(tok.Primary)
+	acc := ctx.Color(tok.Accent)
+	sec := ctx.Color(tok.Secondary)
+	fg := ctx.Color(tok.FgBase)
 	if ctx.Theme.Light {
 		return []gfx.Color{
-			ctx.Color(tok.BgBase),
-			ctx.Color(tok.Secondary),
-			ctx.Color(tok.Primary),
-			ctx.Color(tok.Accent),
-			ctx.Color(tok.FgBase),
+			bg,
+			gfx.LerpLAB(bg, sec, 0.45),
+			sec,
+			gfx.LerpLAB(sec, pri, 0.5),
+			pri,
+			gfx.LerpLAB(pri, acc, 0.5),
+			acc,
+			gfx.LerpLAB(acc, fg, 0.5),
+			fg,
 		}
 	}
 	return []gfx.Color{
-		ctx.Color(tok.BgBase),
-		ctx.Color(tok.BgElevated),
-		ctx.Color(tok.Primary),
-		ctx.Color(tok.Accent),
-		ctx.Color(tok.FgBase),
+		bg,
+		gfx.LerpLAB(bg, pri, 0.30),
+		gfx.LerpLAB(bg, pri, 0.62),
+		pri,
+		gfx.LerpLAB(pri, sec, 0.5),
+		sec,
+		acc,
+		gfx.LerpLAB(acc, fg, 0.5),
+		fg,
 	}
 }
 
@@ -407,6 +433,8 @@ const (
 	ImageEdgeASCII
 	ImageQuad
 	ImageShapeASCII
+	ImageSextant
+	ImageBrailleDual
 )
 
 // String returns the canonical lowercase name of ImageMode.
@@ -424,6 +452,10 @@ func (m ImageMode) String() string {
 		return "quad"
 	case ImageShapeASCII:
 		return "shape-ascii"
+	case ImageSextant:
+		return "sextant"
+	case ImageBrailleDual:
+		return "braille-hd"
 	default:
 		return "half-block"
 	}
@@ -597,6 +629,18 @@ func (v *ImageView) Render(ctx pulse.FrameContext, buf *gfx.Buffer) {
 			gfx.RenderImageShapeASCII(rendered, 0, 0, buf.Width, buf.Height, v.img, sopts)
 			if ctx.Caps.NoColor {
 				stripBufferColors(rendered)
+			}
+		case ImageSextant:
+			if ctx.Caps.NoColor {
+				gfx.RenderImageBraille(rendered, 0, 0, buf.Width, buf.Height, v.img, opts, ctx.Style(tok.FgBase, tok.BgBase))
+			} else {
+				gfx.RenderImageSextant(rendered, 0, 0, buf.Width, buf.Height, v.img, opts)
+			}
+		case ImageBrailleDual:
+			if ctx.Caps.NoColor {
+				gfx.RenderImageBraille(rendered, 0, 0, buf.Width, buf.Height, v.img, opts, ctx.Style(tok.FgBase, tok.BgBase))
+			} else {
+				gfx.RenderImageBrailleDual(rendered, 0, 0, buf.Width, buf.Height, v.img, opts)
 			}
 		default:
 			if ctx.Caps.NoColor {
