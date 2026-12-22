@@ -20,6 +20,9 @@ func TestDitherModeStringAndOrderedThresholds(t *testing.T) {
 		DitherAtkinson:       "atkinson",
 		DitherJarvis:         "jarvis",
 		DitherStucki:         "stucki",
+		DitherHalftone:       "halftone",
+		DitherLines:          "lines",
+		DitherCrosshatch:     "crosshatch",
 	}
 	for mode, want := range names {
 		if got := mode.String(); got != want {
@@ -28,7 +31,7 @@ func TestDitherModeStringAndOrderedThresholds(t *testing.T) {
 	}
 
 	// Verify OrderedThreshold is strictly in [0, 1) across negative and positive coordinates.
-	for _, mode := range []DitherMode{DitherNone, DitherBayer2, DitherBayer4, DitherBayer8, DitherBlueNoise, DitherIGN} {
+	for _, mode := range []DitherMode{DitherNone, DitherBayer2, DitherBayer4, DitherBayer8, DitherBlueNoise, DitherIGN, DitherHalftone, DitherLines, DitherCrosshatch} {
 		for y := -8; y < 20; y++ {
 			for x := -8; x < 20; x++ {
 				v := OrderedThreshold(x, y, mode)

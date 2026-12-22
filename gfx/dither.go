@@ -32,6 +32,12 @@ const (
 	// DitherStucki uses serpentine Stucki 12-tap (÷42) error diffusion for
 	// crisp high-detail transitions with reduced worm artifacts.
 	DitherStucki
+	// DitherHalftone uses a rotated 45° dot halftone ordered screen.
+	DitherHalftone
+	// DitherLines uses a horizontal scanline ordered screen.
+	DitherLines
+	// DitherCrosshatch uses a diagonal diamond crosshatch ordered screen.
+	DitherCrosshatch
 )
 
 // String returns the canonical lowercase name of DitherMode.
@@ -57,6 +63,12 @@ func (m DitherMode) String() string {
 		return "jarvis"
 	case DitherStucki:
 		return "stucki"
+	case DitherHalftone:
+		return "halftone"
+	case DitherLines:
+		return "lines"
+	case DitherCrosshatch:
+		return "crosshatch"
 	default:
 		return "none"
 	}
@@ -186,6 +198,32 @@ func OrderedThreshold(x, y int, mode DitherMode) float64 {
 			return 0
 		}
 		return v
+	case DitherHalftone:
+		// Rotated 45° diamond/dot halftone screen.
+		const invSqrt2Over4 = 0.7071067811865476 / 4.0
+		rx := float64(x+y) * invSqrt2Over4
+		ry := float64(x-y) * invSqrt2Over4
+		dx := fract(rx) - 0.5
+		dy := fract(ry) - 0.5
+		v := math.Hypot(dx, dy) * 1.4142135623730951
+		if v > 0.999 {
+			return 0.999
+		}
+		if v < 0 {
+			return 0
+		}
+		return v
+	case DitherLines:
+		// Horizontal scanline ordered screen.
+		return math.Abs(fract(float64(y)/4.0)-0.5) * 2.0 * 0.999
+	case DitherCrosshatch:
+		// Diagonal diamond crosshatch screen.
+		a := math.Abs(fract(float64(x+y)/6.0)-0.5) * 2.0
+		b := math.Abs(fract(float64(x-y)/6.0)-0.5) * 2.0
+		if b < a {
+			a = b
+		}
+		return a * 0.999
 	default:
 		return 0.5
 	}

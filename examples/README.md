@@ -14,7 +14,7 @@ Several examples draw inspiration from [`charmbracelet/bubbletea/examples`](http
 | [`sysmon`](sysmon/) | `go run ./examples/sysmon` | `realtime`, `table`, `table-resize`, `timer`, `stopwatch` | Live `btop`-style telemetry: 12 CIELAB heat-colored core meters, dual-row Braille `Sparkline` charts, sortable process `Table`, and floating `MaterialGlass` inspector modal. |
 | [`packager`](packager/) | `go run ./examples/packager` | `package-manager`, `progress-animated`, `progress-download`, `spinner` | 5× concurrent build & install pipeline: 4 KPI cards, CIELAB gradient progress bars, stage summary strip, Braille throughput chart, scrolling event log, and 0-tick completion. |
 | [`doomfire`](doomfire/) | `go run ./examples/doomfire` | `doom-fire`, `canvas`, `cellbuffer`, `eyes` | PS1 DOOM Fire in `2W×3H` Unicode 13 sextants, `2W×4H` dual-color Braille HD, or `4×8` shape-ASCII, 3 CIELAB heat palettes, live wind/heat control, and frosted Liquid Glass HUD. |
-| [`artdemo`](artdemo/) | `go run ./examples/artdemo` | `canvas`, `image`, `spinner`, `splash` | TUI Art & Dither Studio: `4×8` shape-matching ASCII scenes, animated GIF player (`widget.ASCIIPlayer`), 3D Z-buffered torus, and 8-kernel animated linear-light dither comparison. |
+| [`artdemo`](artdemo/) | `go run ./examples/artdemo` | `canvas`, `image`, `spinner`, `splash` | TUI Art & Dither Studio: Perlin FBM dither wave (13 kernels + mouse ripples), `4×8` shape-matching ASCII scenes, animated GIF player (`widget.ASCIIPlayer`), 3D Z-buffered torus, and 8-kernel animated linear-light dither comparison. |
 
 ---
 
@@ -56,7 +56,11 @@ Several examples draw inspiration from [`charmbracelet/bubbletea/examples`](http
 
 ---
 
-### [`artdemo`](artdemo/) — Sub-Cell Art, `4×8` Shape ASCII & Animated Dithering
+### [`artdemo`](artdemo/) — Sub-Cell Art, Perlin FBM Dither Wave, `4×8` Shape ASCII & Animated Dithering
+
+| Perlin FBM Wave (`bayer8`, `oled-mono`) | Perlin FBM Wave (`blue-noise`, `midnight` + ripple) |
+| :---: | :---: |
+| ![Dither Wave Bayer 8x8](../assets/demo-dither-wave.png) | ![Dither Wave Blue Noise](../assets/demo-dither-wave-blue-noise.png) |
 
 | `2×4` Braille HD 3D Torus | `4×8` Shape-ASCII Torus |
 | :---: | :---: |
@@ -68,7 +72,7 @@ Several examples draw inspiration from [`charmbracelet/bubbletea/examples`](http
 
 ![8-kernel animated 2x4 Braille dither comparison](../assets/demo-dither-compare.png)
 
-**Keys**: `a`/`Tab` cycle scene · `v` cycle render mode · `d` cycle dither kernel · `l` toggle linear-light dithering · `f` cycle banner font · `m` cycle `ImageView` mode · `i` toggle glass inspector · `g` cycle glass material · `b` toggle Braille/block sparkline · `t` cycle theme · `Space` pause (`0` ticks).
+**Keys**: `a`/`Tab` cycle scene · `v` cycle render mode · `d` cycle 13 dither kernels · `l` toggle linear-light dithering · `f` cycle banner font · `m` cycle `ImageView` mode · `i` toggle glass inspector · `g` cycle glass material · `b` toggle Braille/block sparkline · `t` cycle theme · `Space` pause (`0` ticks) · move/click mouse on `dither-wave` for interactive trail & ripple pulses.
 
 ---
 

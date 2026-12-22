@@ -123,6 +123,7 @@ func TestDemoLiveThemeSwitchingBumpsThemeEpoch(t *testing.T) {
 
 	// Cycle midnight -> oled-mono via Ctrl+T.
 	h.SendKey(term.KeyEvent{Key: term.KeyRune, Rune: 't', Mod: term.ModCtrl})
+	h.DrainCmds(time.Second)
 	if h.Context().Theme.Name != "oled-mono" {
 		t.Fatalf("after 1st Ctrl+T theme = %q, want oled-mono", h.Context().Theme.Name)
 	}
@@ -133,6 +134,7 @@ func TestDemoLiveThemeSwitchingBumpsThemeEpoch(t *testing.T) {
 
 	// Cycle oled-mono -> dawn via Ctrl+T.
 	h.SendKey(term.KeyEvent{Key: term.KeyRune, Rune: 't', Mod: term.ModCtrl})
+	h.DrainCmds(time.Second)
 	if h.Context().Theme.Name != "dawn" || !h.Context().Theme.Light {
 		t.Fatalf("after 2nd Ctrl+T theme = %q (light=%v), want dawn (light=true)",
 			h.Context().Theme.Name, h.Context().Theme.Light)
@@ -204,6 +206,7 @@ func TestDemoGroupToggleAndPaletteCommandExecution(t *testing.T) {
 	h.SendKey(term.KeyEvent{Key: term.KeyRune, Rune: 'p', Mod: term.ModCtrl})
 	h.Type("quit")
 	h.PressKey(term.KeyEnter, 0)
+	h.DrainCmds(time.Second)
 	if !h.Quit() {
 		t.Fatal("expected executing 'quit' from Command Palette to quit the app")
 	}
@@ -284,6 +287,7 @@ func TestDemoMaterialCyclingAndThemes(t *testing.T) {
 	prevEpoch := h.Context().ThemeEpoch
 	for _, wantName := range wantThemes {
 		h.SendKey(term.KeyEvent{Key: term.KeyRune, Rune: 't', Mod: term.ModCtrl})
+		h.DrainCmds(time.Second)
 		if got := h.Context().Theme.Name; got != wantName {
 			t.Fatalf("after Ctrl+T theme = %q, want %q", got, wantName)
 		}

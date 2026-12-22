@@ -21,6 +21,7 @@ import (
 
 var artOrder = []widget.ArtKind{
 	widget.ArtPlasma,
+	widget.ArtDitherWave,
 	widget.ArtShapeSilhouette,
 	widget.ArtShapeMetaballs,
 	widget.ArtTorus,
@@ -41,6 +42,9 @@ var ditherOrder = []gfx.DitherMode{
 	gfx.DitherBayer8,
 	gfx.DitherBayer4,
 	gfx.DitherBayer2,
+	gfx.DitherHalftone,
+	gfx.DitherLines,
+	gfx.DitherCrosshatch,
 	gfx.DitherIGN,
 	gfx.DitherNone,
 }
@@ -125,6 +129,7 @@ type ArtDemoModel struct {
 
 	banner    *widget.Banner
 	art       *widget.ArtBox
+	artRect   layout.Rect
 	imgView   *widget.ImageView
 	player    *widget.ASCIIPlayer
 	sparkline *widget.Sparkline
@@ -243,6 +248,21 @@ func (m *ArtDemoModel) Update(msg pulse.Msg, ctx pulse.FrameContext) (pulse.Mode
 			if ctx.Animated() {
 				m.sparkline.Push(sparkSample(m.sampleStep))
 				m.sampleStep++
+			}
+		}
+		return m, nil
+
+	case pulse.MouseMsg:
+		if m.art.Kind == widget.ArtDitherWave && !m.artRect.Empty() {
+			if m.art.WaveState == nil {
+				m.art.WaveState = gfx.NewDitherWaveState(false)
+			}
+			nx := float64(ev.X-m.artRect.X) / float64(max(1, m.artRect.W))
+			ny := float64(ev.Y-m.artRect.Y) / float64(max(1, m.artRect.H))
+			inside := nx >= 0 && nx <= 1 && ny >= 0 && ny <= 1
+			m.art.WaveState.SetPointer(nx, ny, inside)
+			if inside && ev.Action == term.MouseActionPress && ev.Button == term.MouseButtonLeft {
+				m.art.WaveState.AddRipple(nx, ny)
 			}
 		}
 		return m, nil
@@ -369,6 +389,7 @@ func (m *ArtDemoModel) View(ctx pulse.FrameContext) pulse.View {
 	)
 	headerRect := rows[0]
 	artRect := rows[1]
+	m.artRect = artRect
 	sparkRect := rows[2]
 	footerRect := rows[3]
 
@@ -743,6 +764,8 @@ func (m *ArtDemoModel) artCanvasSummary() string {
 	switch m.art.Kind {
 	case widget.ArtPlasma:
 		return "2W×3H Sextant"
+	case widget.ArtDitherWave:
+		return "Perlin FBM · 2W×4H"
 	case widget.ArtSphere, widget.ArtTorus:
 		return "2W×4H Braille HD"
 	case widget.ArtShapeMetaballs, widget.ArtShapeSilhouette:
@@ -774,6 +797,12 @@ func ditherDescription(mode gfx.DitherMode) string {
 		return "4×4 ordered"
 	case gfx.DitherBayer2:
 		return "2×2 ordered"
+	case gfx.DitherHalftone:
+		return "45° halftone dots"
+	case gfx.DitherLines:
+		return "scanline screen"
+	case gfx.DitherCrosshatch:
+		return "diagonal hatch"
 	case gfx.DitherIGN:
 		return "interleaved noise"
 	case gfx.DitherFloydSteinberg:

@@ -67,8 +67,9 @@ func TestArtDemoCycleArtDitherViewFontLinearAndInspector(t *testing.T) {
 	m := NewArtDemoModel()
 	h := testkit.New(m, 120, 32, testkit.WithTheme(theme.Midnight()))
 
-	// Cycle all 10 art modes via 'a'.
+	// Cycle all 11 art modes via 'a'.
 	wantArts := []widget.ArtKind{
+		widget.ArtDitherWave,
 		widget.ArtShapeSilhouette,
 		widget.ArtShapeMetaballs,
 		widget.ArtTorus,
@@ -88,7 +89,7 @@ func TestArtDemoCycleArtDitherViewFontLinearAndInspector(t *testing.T) {
 		h.AssertContains(t, want.String())
 	}
 
-	// Cycle all 10 dither modes via 'd' and confirm ImageView stays in sync.
+	// Cycle all 13 dither modes via 'd' and confirm ImageView stays in sync.
 	wantDithers := []gfx.DitherMode{
 		gfx.DitherJarvis,
 		gfx.DitherStucki,
@@ -97,6 +98,9 @@ func TestArtDemoCycleArtDitherViewFontLinearAndInspector(t *testing.T) {
 		gfx.DitherBayer8,
 		gfx.DitherBayer4,
 		gfx.DitherBayer2,
+		gfx.DitherHalftone,
+		gfx.DitherLines,
+		gfx.DitherCrosshatch,
 		gfx.DitherIGN,
 		gfx.DitherNone,
 		gfx.DitherBlueNoise,
@@ -218,6 +222,7 @@ func TestArtDemoThemeCyclingAndQuit(t *testing.T) {
 	prevEpoch := h.Context().ThemeEpoch
 	for _, wantName := range []string{"oled-mono", "dawn", "midnight"} {
 		h.SendKey(term.KeyEvent{Key: term.KeyRune, Rune: 't'})
+		h.DrainCmds(time.Second)
 		if got := h.Context().Theme.Name; got != wantName {
 			t.Fatalf("after 't', theme = %q, want %q", got, wantName)
 		}
@@ -230,6 +235,7 @@ func TestArtDemoThemeCyclingAndQuit(t *testing.T) {
 
 	// Quit via 'q'.
 	h.SendKey(term.KeyEvent{Key: term.KeyRune, Rune: 'q'})
+	h.DrainCmds(time.Second)
 	if !h.Quit() {
 		t.Fatal("expected 'q' to trigger QuitMsg")
 	}

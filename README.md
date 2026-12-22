@@ -23,7 +23,11 @@ All visuals are rendered directly from live `120×32` `gfx.Buffer` captures via 
 ### PS1 DOOM Fire — `2×3` Sextants & Liquid Glass HUD ([`examples/doomfire`](examples/doomfire))
 ![Pulse doomfire — 2x3 Sextant PS1 fire with frosted Liquid Glass HUD](assets/demo-doomfire.png)
 
-### `2×4` Dual-Color Braille HD Torus & `4×8` Shape-Matching ASCII ([`examples/artdemo`](examples/artdemo))
+### `2×4` Dual-Color Braille HD Torus, Perlin FBM Dither Wave & `4×8` Shape-Matching ASCII ([`examples/artdemo`](examples/artdemo))
+![Pulse artdemo — Perlin FBM domain-warped dither wave (Bayer 8x8, 2x4 Braille HD)](assets/demo-dither-wave.png)
+
+![Pulse artdemo — Perlin FBM domain-warped dither wave (Blue Noise 16x16, double-warp ripple)](assets/demo-dither-wave-blue-noise.png)
+
 ![Pulse artdemo — 3D Z-buffered torus in 2x4 dual-color Braille HD with Blue Noise dithering](assets/demo-torus-braille.png)
 
 ![Pulse artdemo — 4x8 shape-matching ASCII backlit night landscape](assets/demo-shape-ascii-silhouette.png)
@@ -35,7 +39,7 @@ All visuals are rendered directly from live `120×32` `gfx.Buffer` captures via 
 ## Core Features
 
 - **2D Cell Grid, Liquid Glass Materiality & Zero-Alloc Diff Renderer (`gfx`)**: Flat row-major cell grid with automatic wide CJK/emoji overlap repair, clipped `SubView` viewports, perceptual CIELAB `Blend1D` gradients, terminal **Liquid Glass materiality** (`MaterialGlass`, `MaterialBlurred`, `MaterialClear`, `MaterialSolid`, directional TL/BR corner-light borders, multiplicative drop shadows, deterministic triangular frost grain, and transparent compositor blitting), and minimal CUP/SGR ANSI diffing wrapped in DEC mode 2026 synchronized output (`\x1b[?2026h`…`\x1b[?2026l`).
-- **TUI Art, Sub-Cell Canvases & Dithering (`gfx`, `widget`)**: Pure-Go `HalfBlockCanvas` (`W×2H`), `BrailleCanvas` (`2W×4H`), `QuadCanvas` (`2W×2H`), and `PixelGrid` (`FromImage`); 7 dithering kernels (`DitherBayer2`/`4`/`8`, `DitherIGN`, serpentine `DitherFloydSteinberg`, `DitherAtkinson`, `DitherNone`); `RenderImageHalfBlock`/`ASCII`/`Braille`; 5-row block `Banner` typography; procedural `DrawPlasma`/`DrawContour`/`DrawWave`/`DrawShadedSphere`; plus reusable `Banner`, `ArtBox`, cached `ImageView`, and `Sparkline` widgets.
+- **TUI Art, Sub-Cell Canvases & Dithering (`gfx`, `widget`)**: Pure-Go `HalfBlockCanvas` (`W×2H`), `BrailleCanvas` (`2W×4H`), `QuadCanvas` (`2W×2H`), `SextantCanvas` (`2W×3H`), and `PixelGrid` (`FromImage`); 13 dithering kernels (`DitherBayer2`/`4`/`8`, `DitherBlueNoise`, `DitherHalftone`, `DitherLines`, `DitherCrosshatch`, `DitherIGN`, serpentine `DitherFloydSteinberg`, `DitherAtkinson`, `DitherJarvis`, `DitherStucki`, `DitherNone`); `RenderImageHalfBlock`/`ASCII`/`Braille`; 5-row block `Banner` typography; procedural `DrawDitherWave` (Perlin FBM domain-warped wave with shadow toe-crush, pointer trails, and click ripples)/`DrawPlasma`/`DrawContour`/`DrawWave`/`DrawShadedSphere`; plus reusable `Banner`, `ArtBox`, cached `ImageView`, and `Sparkline` widgets.
 - **Dual-Backend Architecture (`term` + `backend/uv`)**:
   - Default clean-room `term.TTYBackend` (Unix raw mode + `SIGWINCH`, Windows VT console mode, streaming UTF-8/CSI/SS3/Kitty keyboard with `:event_type` release filtering/SGR mouse/bracketed paste decoder, pure-Go OSC 52 clipboard helpers, and panic/SIGINT idempotent restore) with **zero Charm dependencies** in root `go.mod`.
   - Optional isolated [`backend/uv`](backend/uv) Go sub-module wrapping `github.com/charmbracelet/ultraviolet` behind the exact same `term.Backend` interface.

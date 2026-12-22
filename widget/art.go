@@ -94,6 +94,7 @@ const (
 	ArtDitherCompare
 	ArtShapeMetaballs
 	ArtShapeSilhouette
+	ArtDitherWave
 )
 
 // String returns the canonical lowercase name of ArtKind.
@@ -119,6 +120,8 @@ func (k ArtKind) String() string {
 		return "metaballs"
 	case ArtShapeSilhouette:
 		return "silhouette"
+	case ArtDitherWave:
+		return "dither-wave"
 	default:
 		return "plasma"
 	}
@@ -126,8 +129,9 @@ func (k ArtKind) String() string {
 
 // ArtBox renders procedural terminal art (plasma, 3D Z-buffered torus,
 // topographic contours, multi-harmonic Braille waves, Fresnel rim-lit spheres,
-// directional vector flow fields, live dither kernel comparisons, or dithered
-// gradients) harmonized with the active Theme and MotionPolicy.
+// directional vector flow fields, live dither kernel comparisons, Perlin FBM
+// domain-warped dither waves, or dithered gradients) harmonized with the active
+// Theme and MotionPolicy.
 type ArtBox struct {
 	Kind         ArtKind
 	Dither       gfx.DitherMode
@@ -138,6 +142,10 @@ type ArtBox struct {
 	Paused       bool
 	Ramp         string
 	Vertical     bool
+
+	// Optional interactive state for ArtDitherWave (pointer trails, click ripples, intro reveal).
+	WaveOpts  gfx.DitherWaveOpts
+	WaveState *gfx.DitherWaveState
 }
 
 var _ pulse.Component = (*ArtBox)(nil)
@@ -152,6 +160,8 @@ func NewArtBox(kind ArtKind) *ArtBox {
 		LinearDither: true,
 		Speed:        0.15,
 		Ramp:         gfx.RampBlocks,
+		WaveOpts:     gfx.DefaultDitherWaveOpts(),
+		WaveState:    gfx.NewDitherWaveState(false),
 	}
 }
 
@@ -160,6 +170,15 @@ func (a *ArtBox) Update(msg pulse.Msg, ctx pulse.FrameContext) pulse.Cmd {
 	if _, ok := msg.(pulse.TickMsg); ok {
 		if !a.Paused && ctx.Animated() {
 			a.Phase += a.Speed
+			if a.Kind == ArtDitherWave {
+				if a.WaveState == nil {
+					a.WaveState = gfx.NewDitherWaveState(false)
+				}
+				opts := a.WaveOpts
+				opts.Dither = a.Dither
+				opts.LinearDither = a.LinearDither
+				a.WaveState.Step(0.05, opts, true)
+			}
 		}
 	}
 	return nil
@@ -335,6 +354,32 @@ func (a *ArtBox) Render(ctx pulse.FrameContext, buf *gfx.Buffer) {
 			opts.BgColor = ctx.Color(tok.BgBase)
 		}
 		gfx.DrawSilhouetteSceneShapeASCII(buf, 0, 0, buf.Width, buf.Height, phase, opts)
+		if ctx.Caps.NoColor {
+			stripBufferColors(buf)
+		}
+
+	case ArtDitherWave:
+		opts := a.WaveOpts
+		if opts.WaveFrequency <= 0 {
+			opts = gfx.DefaultDitherWaveOpts()
+		}
+		opts.Dither = a.Dither
+		opts.LinearDither = a.LinearDither
+		if !opts.WaveColor.IsSet() {
+			opts.WaveColor = ctx.Color(tok.FgBase)
+		}
+		if !opts.Background.IsSet() {
+			opts.Background = ctx.Color(tok.BgBase)
+		}
+		if ctx.Caps.NoColor {
+			opts.WaveColor = gfx.RGB(215, 215, 215)
+			opts.Background = gfx.RGB(0, 0, 0)
+		}
+		t := phase
+		if a.WaveState != nil && a.WaveState.Time > 0 && ctx.Animated() {
+			t = a.WaveState.Time
+		}
+		gfx.DrawDitherWave(buf, 0, 0, buf.Width, buf.Height, t, opts, a.effectiveMode(gfx.ArtModeBraille), a.WaveState)
 		if ctx.Caps.NoColor {
 			stripBufferColors(buf)
 		}
