@@ -32,10 +32,24 @@ All visuals below are rendered directly from live `120×32` `gfx.Buffer` capture
 
 ![Pulse demo — Dawn light theme with airy MaterialGlass modal, Markdown, Tree, and TextArea](assets/demo-dawn-light.png)
 
-### TUI Art & Dithering — Sub-Cell Canvases, Ordered/Error-Diffusion Dithering & Liquid Glass
-*Captured from [`examples/artdemo`](examples/artdemo): gradient 5-row `Banner`, live Bayer 8×8 dithered `W×2H` `HalfBlockCanvas` plasma, floating `MaterialGlass` Dither Inspector with cached `ImageView` radial preview, and `2W×4H` Braille `Sparkline` — all pure Go stdlib with 0 B/op hot paths.*
+### TUI Art & Dithering — Blue Noise, 3×3 Frosted Glass & 3D Shadow Banner
+*Captured from [`examples/artdemo`](examples/artdemo): extruded 3D `BannerShadow` logo, live **Blue Noise 16×16** dithered `W×2H` `HalfBlockCanvas` plasma, **3×3 frosted-blur** `MaterialGlass` Dither Inspector with theme-quantized `ImageView` radial preview, `BRAILLE` area-fill `Sparkline`, and keycap footer — all pure Go stdlib with `0 B/op` hot paths.*
 
-![Pulse artdemo — Midnight theme with PULSE banner, Bayer 8x8 dithered plasma, MaterialGlass inspector, and Braille sparkline](assets/demo-art-dither.png)
+![Pulse artdemo — Midnight theme with 3D BannerShadow, Blue Noise 16x16 plasma, 3x3 frosted glass inspector, and Braille sparkline](assets/demo-art-dither.png)
+
+### 6D+10D Shape-Matching ASCII & Animations — Backlit Silhouette & Metaballs
+*High-contrast shape-matched ASCII rendered via [`gfx/ascii_shape.go`](gfx/ascii_shape.go) using calibrated 6D internal + external sampling-circle vectors, plus pure-stdlib animated GIF & procedural playback via [`widget.ASCIIPlayer`](widget/ascii_player.go).*
+
+![Pulse artdemo — 6D+10D shape-matching ASCII backlit silhouette landscape](assets/demo-shape-ascii-silhouette.png)
+
+![Pulse artdemo — 6D+10D shape-matching ASCII animated metaballs](assets/demo-shape-ascii-metaballs.png)
+
+### 3D Z-Buffered Edge-Aware ASCII Torus & 8-Kernel Linear-Light Dither Comparison
+*Left/right live scenes from [`examples/artdemo`](examples/artdemo): Z-buffered 3D torus rendered in Sobel edge-aware ASCII (`DrawTorus`), and side-by-side linear-light comparison of `NONE`, `BAYER 8×8`, `BLUE NOISE 16`, `IGN`, `FLOYD-STEINBERG`, `JARVIS (JJN)`, `STUCKI`, and `ATKINSON` (`DrawDitherCompare`).*
+
+![Pulse artdemo — 3D Z-buffered torus in Sobel edge-aware ASCII](assets/demo-torus-ascii.png)
+
+![Pulse artdemo — Live 8-kernel linear-light dither comparison strip](assets/demo-dither-compare.png)
 
 ---
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"image"
 	"image/color"
@@ -20,20 +21,44 @@ import (
 
 var artOrder = []widget.ArtKind{
 	widget.ArtPlasma,
+	widget.ArtShapeSilhouette,
+	widget.ArtShapeMetaballs,
+	widget.ArtTorus,
 	widget.ArtSphere,
+	widget.ArtFlowField,
+	widget.ArtDitherCompare,
 	widget.ArtContour,
 	widget.ArtWave,
 	widget.ArtDitherGradient,
 }
 
 var ditherOrder = []gfx.DitherMode{
-	gfx.DitherBayer8,
+	gfx.DitherBlueNoise,
+	gfx.DitherJarvis,
+	gfx.DitherStucki,
 	gfx.DitherAtkinson,
 	gfx.DitherFloydSteinberg,
+	gfx.DitherBayer8,
 	gfx.DitherBayer4,
 	gfx.DitherBayer2,
 	gfx.DitherIGN,
 	gfx.DitherNone,
+}
+
+var renderModeOrder = []gfx.ArtRenderMode{
+	gfx.ArtModeAuto,
+	gfx.ArtModeEdgeASCII,
+	gfx.ArtModeASCII,
+	gfx.ArtModeHalfBlock,
+	gfx.ArtModeBraille,
+	gfx.ArtModeBlocks,
+}
+
+var bannerStyleOrder = []gfx.BannerStyle{
+	gfx.BannerShadow,
+	gfx.BannerBlock,
+	gfx.BannerHalfBlock,
+	gfx.BannerASCII,
 }
 
 var materialOrder = []gfx.Material{
@@ -47,28 +72,57 @@ var themeOrder = []string{"midnight", "oled-mono", "dawn"}
 
 var imageModeOrder = []widget.ImageMode{
 	widget.ImageHalfBlock,
-	widget.ImageBraille,
+	widget.ImageShapeASCII,
+	widget.ImageEdgeASCII,
 	widget.ImageASCII,
+	widget.ImageBraille,
+	widget.ImageQuad,
 }
 
-// ArtDemoModel is an interactive TUI Art, Sub-Cell Canvas, and Dithering
-// gallery showcasing Pulse's procedural art, error-diffusion/ordered dithers,
-// Liquid Glass overlays, Braille sparklines, and zero-idle-tick scheduling.
+var shapeColorOrder = []gfx.ShapeColorMode{
+	gfx.ShapeMono,
+	gfx.ShapeTrueColor,
+	gfx.ShapeDualColor,
+}
+
+var shapeCharsetOrder = []struct {
+	name  string
+	chars string
+}{
+	{"full", gfx.ShapeCharsetFull},
+	{"editorial", gfx.ShapeCharsetEditorial},
+	{"clean", gfx.ShapeCharsetClean},
+	{"minimal", gfx.ShapeCharsetMinimal},
+}
+
+// ArtDemoModel is an interactive TUI Art, ASCII, Sub-Cell Canvas, and Dithering
+// gallery showcasing Pulse's 6D+10D shape-matching ASCII engine (including GIF
+// animations and any JPEG/PNG image), blue-noise & linear-light error
+// diffusion, Z-buffered 3D torus, curl vector flow field, styled 3D shadow
+// banners, true blurred Liquid Glass overlays, and zero-idle-tick scheduling.
 type ArtDemoModel struct {
-	registry    *theme.Registry
-	themeIdx    int
-	artIdx      int
-	ditherIdx   int
-	materialIdx int
-	imgModeIdx  int
+	registry       *theme.Registry
+	themeIdx       int
+	artIdx         int
+	ditherIdx      int
+	renderModeIdx  int
+	bannerStyleIdx int
+	materialIdx    int
+	imgModeIdx     int
+	shapeColorIdx  int
+	shapeCharIdx   int
 
 	paused        bool
 	showInspector bool
+	linearDither  bool
+	hasMedia      bool
+	mediaName     string
 	sampleStep    int
 
 	banner    *widget.Banner
 	art       *widget.ArtBox
 	imgView   *widget.ImageView
+	player    *widget.ASCIIPlayer
 	sparkline *widget.Sparkline
 	toast     *widget.Toast
 }
@@ -78,31 +132,46 @@ type ArtDemoModel struct {
 func NewArtDemoModel() *ArtDemoModel {
 	art := widget.NewArtBox(artOrder[0])
 	art.Dither = ditherOrder[0]
+	art.RenderMode = renderModeOrder[0]
+	art.LinearDither = true
 	art.Phase = 0.65
-	art.Speed = 0.14
+	art.Speed = 0.12
 
 	img := buildSyntheticRingsImage(64, 64)
 	iv := widget.NewImageView(img)
 	iv.Mode = imageModeOrder[0]
 	iv.Dither = ditherOrder[0]
+	iv.UseThemePalette = true
+	iv.LinearDither = true
 	iv.Colorize = true
+	iv.Contrast = 1.15
 
 	sp := widget.NewSparkline()
-	sp.MaxSamples = 120
+	sp.MaxSamples = 128
 	sp.UseBraille = true
 	sp.Gradient = true
+	sp.Fill = true
+
+	b := widget.NewBanner("PULSE")
+	b.Style = bannerStyleOrder[0]
+
+	pl := widget.NewASCIIPlayer()
+	pl.Opts.ColorMode = shapeColorOrder[0]
+	pl.Opts.Charset = shapeCharsetOrder[0].chars
 
 	m := &ArtDemoModel{
 		registry:      theme.NewRegistry(),
 		showInspector: true,
-		banner:        widget.NewBanner("PULSE"),
+		linearDither:  true,
+		banner:        b,
 		art:           art,
 		imgView:       iv,
+		player:        pl,
 		sparkline:     sp,
 		toast:         widget.NewToast(),
 	}
 	// Pre-seed sparkline with a smooth multi-harmonic wave so frame 0 looks crisp.
-	for i := 0; i < 96; i++ {
+	for i := 0; i < 112; i++ {
 		m.sparkline.Push(sparkSample(i))
 		m.sampleStep = i + 1
 	}
@@ -110,7 +179,7 @@ func NewArtDemoModel() *ArtDemoModel {
 }
 
 func sparkSample(step int) float64 {
-	t := float64(step) * 0.18
+	t := float64(step) * 0.16
 	return 0.5 + 0.30*math.Sin(t) + 0.14*math.Cos(t*2.3+0.7) + 0.06*math.Sin(t*4.1)
 }
 
@@ -127,13 +196,13 @@ func buildSyntheticRingsImage(w, h int) *image.NRGBA {
 			r := math.Hypot(dx, dy) / maxR
 			ang := math.Atan2(dy, dx)
 
-			ring := 0.5 + 0.5*math.Cos(r*18.0-0.6)
-			glow := math.Exp(-r * r * 2.4)
-			swirl := 0.5 + 0.5*math.Sin(ang*2.0+r*6.0)
+			ring := 0.5 + 0.5*math.Cos(r*17.0-0.6)
+			glow := math.Exp(-r * r * 2.1)
+			swirl := 0.5 + 0.5*math.Sin(ang*2.0+r*6.5)
 
-			rf := clamp01(0.14 + 0.58*glow + 0.28*ring*swirl)
-			gf := clamp01(0.18 + 0.45*ring + 0.32*glow)
-			bf := clamp01(0.32 + 0.60*(1.0-r*0.65) + 0.18*ring)
+			rf := clamp01(0.10 + 0.62*glow + 0.28*ring*swirl)
+			gf := clamp01(0.16 + 0.44*ring + 0.34*glow)
+			bf := clamp01(0.28 + 0.64*(1.0-r*0.60) + 0.20*ring)
 
 			img.SetNRGBA(x, y, color.NRGBA{
 				R: uint8(rf * 255),
@@ -164,6 +233,9 @@ func (m *ArtDemoModel) Update(msg pulse.Msg, ctx pulse.FrameContext) (pulse.Mode
 		m.toast.Tick(ctx.Now)
 		if !m.paused {
 			m.art.Update(ev, ctx)
+			if m.hasMedia {
+				m.player.Update(ev, ctx)
+			}
 			if ctx.Animated() {
 				m.sparkline.Push(sparkSample(m.sampleStep))
 				m.sampleStep++
@@ -194,6 +266,28 @@ func (m *ArtDemoModel) Update(msg pulse.Msg, ctx pulse.FrameContext) (pulse.Mode
 			m.imgView.Dither = mode
 			m.toast.Show(widget.ToastInfo, "Dither: "+mode.String(), ctx.Now, 2*time.Second)
 
+		case "v":
+			m.renderModeIdx = (m.renderModeIdx + 1) % len(renderModeOrder)
+			rm := renderModeOrder[m.renderModeIdx]
+			m.art.RenderMode = rm
+			m.toast.Show(widget.ToastInfo, "View: "+rm.String(), ctx.Now, 2*time.Second)
+
+		case "f":
+			m.bannerStyleIdx = (m.bannerStyleIdx + 1) % len(bannerStyleOrder)
+			bs := bannerStyleOrder[m.bannerStyleIdx]
+			m.banner.Style = bs
+			m.toast.Show(widget.ToastInfo, "Banner: "+bs.String(), ctx.Now, 2*time.Second)
+
+		case "l":
+			m.linearDither = !m.linearDither
+			m.art.LinearDither = m.linearDither
+			m.imgView.LinearDither = m.linearDither
+			space := "sRGB"
+			if m.linearDither {
+				space = "linear-light"
+			}
+			m.toast.Show(widget.ToastInfo, "Dither space: "+space, ctx.Now, 2*time.Second)
+
 		case "i", "ctrl+i":
 			m.showInspector = !m.showInspector
 			state := "shown"
@@ -211,6 +305,18 @@ func (m *ArtDemoModel) Update(msg pulse.Msg, ctx pulse.FrameContext) (pulse.Mode
 			m.imgView.Mode = imageModeOrder[m.imgModeIdx]
 			m.toast.Show(widget.ToastInfo, "Preview: "+m.imgView.Mode.String(), ctx.Now, 2*time.Second)
 
+		case "c":
+			m.shapeColorIdx = (m.shapeColorIdx + 1) % len(shapeColorOrder)
+			cm := shapeColorOrder[m.shapeColorIdx]
+			m.player.Opts.ColorMode = cm
+			m.toast.Show(widget.ToastInfo, "ASCII color: "+cm.String(), ctx.Now, 2*time.Second)
+
+		case "s":
+			m.shapeCharIdx = (m.shapeCharIdx + 1) % len(shapeCharsetOrder)
+			cs := shapeCharsetOrder[m.shapeCharIdx]
+			m.player.Opts.Charset = cs.chars
+			m.toast.Show(widget.ToastInfo, "Charset: "+cs.name, ctx.Now, 2*time.Second)
+
 		case "b":
 			m.sparkline.UseBraille = !m.sparkline.UseBraille
 			mode := "braille"
@@ -222,6 +328,7 @@ func (m *ArtDemoModel) Update(msg pulse.Msg, ctx pulse.FrameContext) (pulse.Mode
 		case "space":
 			m.paused = !m.paused
 			m.art.Paused = m.paused
+			m.player.Paused = m.paused
 			if m.paused {
 				m.toast.Show(widget.ToastWarning, "Paused (0 idle ticks)", ctx.Now, 2*time.Second)
 			} else {
@@ -243,9 +350,9 @@ func (m *ArtDemoModel) View(ctx pulse.FrameContext) pulse.View {
 	root := gfx.NewBuffer(w, h)
 	root.Clear(ctx.Style(tok.FgBase, tok.BgBase))
 
-	headerH := 6
+	headerH := 7
 	sparkH := 2
-	if h < 16 {
+	if h < 18 {
 		headerH = 1
 		sparkH = 1
 	}
@@ -261,29 +368,43 @@ func (m *ArtDemoModel) View(ctx pulse.FrameContext) pulse.View {
 	sparkRect := rows[2]
 	footerRect := rows[3]
 
-	// 1. Header with gradient PULSE banner + live metadata.
+	// 1. Header with styled 3D shadow/ASCII/block PULSE banner + badges + live dither swatch.
 	m.renderHeader(ctx, root, headerRect)
 
-	// 2. Main procedural art viewport.
+	// 2. Main procedural art / shape-matched ASCII / loaded image or GIF viewport.
 	if !artRect.Empty() {
 		artBuf := gfx.NewBuffer(artRect.W, artRect.H)
-		m.art.Render(ctx, artBuf)
+		if m.hasMedia {
+			m.player.Opts.Dither = m.art.Dither
+			m.player.Render(ctx, artBuf)
+		} else {
+			m.art.Render(ctx, artBuf)
+		}
 		blitBuffer(root, artBuf, artRect.X, artRect.Y)
 	}
 
-	// 3. Bottom Sparkline strip.
+	// 3. Bottom Sparkline strip with area fill.
 	if !sparkRect.Empty() {
 		spBuf := gfx.NewBuffer(sparkRect.W, sparkRect.H)
 		m.sparkline.Render(ctx, spBuf)
+		// Subtle live telemetry eyebrow pill in top-left of sparkline strip.
+		if sparkRect.W >= 32 && sparkRect.H >= 2 {
+			sparkKind := "BRAILLE"
+			if !m.sparkline.UseBraille {
+				sparkKind = "BLOCKS"
+			}
+			label := " " + sparkKind + " "
+			spBuf.WriteString(0, 0, label, ctx.Style(tok.Accent, tok.BgSubtle).Bold())
+		}
 		blitBuffer(root, spBuf, sparkRect.X, sparkRect.Y)
 	}
 
-	// 4. Keybinding footer bar.
+	// 4. Styled keycap footer bar.
 	m.renderFooter(ctx, root, footerRect)
 
 	// 5. Floating Liquid Glass inspector overlay + toast.
 	var layers []gfx.Layer
-	if m.showInspector && artRect.W >= 34 && artRect.H >= 10 {
+	if m.showInspector && artRect.W >= 38 && artRect.H >= 11 {
 		layers = append(layers, m.inspectorLayer(ctx, w, h, artRect))
 	}
 
@@ -320,34 +441,56 @@ func (m *ArtDemoModel) renderHeader(ctx pulse.FrameContext, root *gfx.Buffer, r 
 	root.FillRect(r.X, r.Y, r.W, r.H, ' ', ctx.Style(tok.FgBase, bg))
 
 	if r.H < 6 {
-		line := fmt.Sprintf(" PULSE ART  ·  art:%s  dither:%s  mat:%s  theme:%s",
-			m.art.Kind.String(), m.art.Dither.String(), m.material().String(), ctx.Theme.Name)
+		line := fmt.Sprintf(" PULSE ART  ·  art:%s  view:%s  dither:%s  mat:%s  theme:%s",
+			m.art.Kind.String(), m.art.RenderMode.String(), m.art.Dither.String(), m.material().String(), ctx.Theme.Name)
 		root.WriteString(r.X, r.Y, widget.TruncateToWidth(line, r.W), ctx.Style(tok.Primary, bg).Bold())
 		return
 	}
 
-	// Left: 5-row gradient PULSE banner.
+	// Left: styled PULSE banner vertically centered inside the 6 usable header rows.
 	m.banner.Bg = bg
 	bw := min(m.banner.Width(), max(0, r.W-2))
+	bh := min(m.banner.Height(), max(1, r.H-1))
+	by := r.Y + max(0, (r.H-1-bh)/2)
 	if bw > 0 {
-		bBuf := gfx.NewBuffer(bw, m.banner.Height())
+		bBuf := gfx.NewBuffer(bw, bh)
 		bBuf.Clear(ctx.Style(tok.FgBase, bg))
 		m.banner.Render(ctx, bBuf)
-		blitBuffer(root, bBuf, r.X+2, r.Y)
+		blitBuffer(root, bBuf, r.X+2, by)
 	}
 
-	// Right of banner: title badge + live art/dither/theme/material metadata.
-	metaX := r.X + bw + 5
-	metaW := r.X + r.W - metaX - 1
-	if metaW >= 24 {
-		badge := " TUI ART & DITHER GALLERY "
-		root.WriteString(metaX, r.Y, widget.TruncateToWidth(badge, metaW), ctx.Style(tok.OnPrimary, tok.Primary).Bold())
+	// Subtle hairline vertical divider separating brand mark from live controls telemetry.
+	divX := r.X + bw + 4
+	if divX < r.X+r.W-28 {
+		divSt := ctx.Style(tok.Border, bg)
+		for y := r.Y + 1; y < r.Y+r.H-2; y++ {
+			root.Set(divX, y, '│', divSt)
+		}
+	}
 
-		clockLabel := "live 20 fps"
+	// Right of divider: crisp pill badge row + aligned telemetry + live dither swatch strip.
+	metaX := divX + 2
+	metaW := r.X + r.W - metaX - 2
+	if metaW >= 26 {
+		cx := metaX
+		cx = drawPill(root, cx, r.Y+0, " ART & DITHER STUDIO ", tok.OnPrimary, tok.Primary, ctx)
+		cx++
 		if m.paused {
-			clockLabel = "paused (0 idle ticks)"
+			cx = drawPill(root, cx, r.Y+0, " PAUSED ", tok.BgBase, tok.Warning, ctx)
 		} else if !ctx.Animated() {
-			clockLabel = "reduced motion (1 fps)"
+			cx = drawPill(root, cx, r.Y+0, " REDUCED ", tok.BgBase, tok.Warning, ctx)
+		} else {
+			cx = drawPill(root, cx, r.Y+0, " 20 FPS ", tok.Success, tok.BgElevated, ctx)
+		}
+		cx++
+		if m.linearDither && cx+10 < r.X+r.W {
+			cx = drawPill(root, cx, r.Y+0, " LINEAR ", tok.Accent, tok.BgElevated, ctx)
+		} else if cx+8 < r.X+r.W {
+			cx = drawPill(root, cx, r.Y+0, " sRGB ", tok.FgSubtle, tok.BgElevated, ctx)
+		}
+		cx++
+		if cx+10 < r.X+r.W {
+			drawPill(root, cx, r.Y+0, " 0 B/op ", tok.FgSubtle, tok.BgElevated, ctx)
 		}
 
 		keySt := ctx.Style(tok.Accent, bg).Bold()
@@ -355,24 +498,37 @@ func (m *ArtDemoModel) renderHeader(ctx pulse.FrameContext, root *gfx.Buffer, r 
 		dimSt := ctx.Style(tok.FgSubtle, bg)
 
 		rows := []struct{ k, v string }{
-			{"Art:", fmt.Sprintf("%s  (%s)", m.art.Kind.String(), m.artCanvasSummary())},
-			{"Dither:", fmt.Sprintf("%s  (%s)", m.art.Dither.String(), ditherDescription(m.art.Dither))},
-			{"Theme:", fmt.Sprintf("%s (e%d)  ·  Material: %s", ctx.Theme.Name, ctx.ThemeEpoch, m.material().String())},
-			{"Clock:", clockLabel},
+			{"SCENE", fmt.Sprintf("%s  ·  %s", m.art.Kind.String(), m.artCanvasSummary())},
+			{"DITHER", fmt.Sprintf("%s  ·  %s", m.art.Dither.String(), ditherDescription(m.art.Dither))},
+			{"THEME", fmt.Sprintf("%s (e%d)  ·  Material: %s  ·  Font: %s", ctx.Theme.Name, ctx.ThemeEpoch, m.material().String(), m.banner.Style.String())},
 		}
 		for i, row := range rows {
-			y := r.Y + 1 + i
-			if y >= r.Y+r.H-1 {
+			y := r.Y + 2 + i
+			if y >= r.Y+r.H-2 {
 				break
 			}
 			root.WriteString(metaX, y, row.k, keySt)
 			st := valSt
-			if i == 3 && m.paused {
-				st = ctx.Style(tok.Warning, bg).Bold()
-			} else if i == 2 {
+			if i == 2 {
 				st = dimSt
 			}
-			root.WriteString(metaX+9, y, widget.TruncateToWidth(row.v, max(0, metaW-9)), st)
+			root.WriteString(metaX+8, y, widget.TruncateToWidth(row.v, max(0, metaW-8)), st)
+		}
+
+		// Live dither kernel texture swatch bar on row r.Y+5.
+		swatchY := r.Y + r.H - 2
+		if swatchY >= r.Y+4 && metaW >= 24 {
+			root.WriteString(metaX, swatchY, "SWATCH", dimSt)
+			sx := metaX + 8
+			sw := min(metaW-8, 48)
+			if sw >= 8 && !ctx.Caps.NoColor {
+				gfx.DitherGradientRect(root, sx, swatchY, sw, 1, ctx.Color(tok.BgBase), ctx.Color(tok.Primary), false, m.art.Dither, "")
+				// Overlay a subtle second half Primary -> Accent to inspect color dither transitions.
+				half := sw / 2
+				gfx.DitherGradientRect(root, sx+half, swatchY, sw-half, 1, ctx.Color(tok.Primary), ctx.Color(tok.Accent), false, m.art.Dither, "")
+			} else if sw >= 8 {
+				gfx.DitherGradientRect(root, sx, swatchY, sw, 1, gfx.NoColor(), gfx.NoColor(), false, m.art.Dither, gfx.RampASCII)
+			}
 		}
 	}
 
@@ -384,6 +540,19 @@ func (m *ArtDemoModel) renderHeader(ctx pulse.FrameContext, root *gfx.Buffer, r 
 	}
 }
 
+func drawPill(dst *gfx.Buffer, x, y int, text string, fg, bg theme.Color, ctx pulse.FrameContext) int {
+	if dst == nil || x >= dst.Width || y < 0 || y >= dst.Height {
+		return x
+	}
+	avail := dst.Width - x
+	if avail <= 0 {
+		return x
+	}
+	label := widget.TruncateToWidth(text, avail)
+	dst.WriteString(x, y, label, ctx.Style(fg, bg).Bold())
+	return x + gfx.StringWidth(label)
+}
+
 func (m *ArtDemoModel) renderFooter(ctx pulse.FrameContext, root *gfx.Buffer, r layout.Rect) {
 	if r.Empty() {
 		return
@@ -392,30 +561,56 @@ func (m *ArtDemoModel) renderFooter(ctx pulse.FrameContext, root *gfx.Buffer, r 
 	bg := tok.BgElevated
 	root.FillRect(r.X, r.Y, r.W, r.H, ' ', ctx.Style(tok.FgBase, bg))
 
-	sparkLabel := "braille"
-	if !m.sparkline.UseBraille {
-		sparkLabel = "blocks"
-	}
-	pauseLabel := "pause"
+	pauseLabel := "Pause"
 	if m.paused {
-		pauseLabel = "resume"
+		pauseLabel = "Play"
 	}
 
-	left := fmt.Sprintf(" a art · d dither · i glass · g material · t theme · b %s · space %s · q quit",
-		sparkLabel, pauseLabel)
-	right := fmt.Sprintf("%dx%d · %s · %s ", ctx.Width, ctx.Height, m.art.Kind.String(), m.art.Dither.String())
-
+	right := fmt.Sprintf(" %dx%d · %s · %s ", ctx.Width, ctx.Height, m.art.Kind.String(), m.art.Dither.String())
 	rw := gfx.StringWidth(right)
-	maxLeft := max(0, r.W-rw-1)
-	root.WriteString(r.X, r.Y, widget.TruncateToWidth(left, maxLeft), ctx.Style(tok.FgSubtle, bg))
+	maxLeftX := r.X + max(0, r.W-rw-1)
+
+	type keycap struct {
+		k, label string
+	}
+	caps := []keycap{
+		{"a", "Art"},
+		{"v", "View"},
+		{"d", "Dither"},
+		{"f", "Font"},
+		{"l", "Lin"},
+		{"m", "Img"},
+		{"g", "Glass"},
+		{"t", "Theme"},
+		{"b", "Spark"},
+		{"i", "HUD"},
+		{"␣", pauseLabel},
+		{"q", "Quit"},
+	}
+
+	cx := r.X + 1
+	kSt := ctx.Style(tok.Accent, tok.BgSurface).Bold()
+	lSt := ctx.Style(tok.FgSubtle, bg)
+	for _, kc := range caps {
+		need := gfx.StringWidth(kc.k) + 2 + 1 + gfx.StringWidth(kc.label) + 1
+		if cx+need > maxLeftX {
+			break
+		}
+		keyText := " " + kc.k + " "
+		root.WriteString(cx, r.Y, keyText, kSt)
+		cx += gfx.StringWidth(keyText)
+		root.WriteString(cx, r.Y, " "+kc.label+" ", lSt)
+		cx += gfx.StringWidth(kc.label) + 2
+	}
+
 	if r.W > rw {
-		root.WriteString(r.X+r.W-rw, r.Y, right, ctx.Style(tok.Accent, bg).Bold())
+		root.WriteString(r.X+r.W-rw, r.Y, right, ctx.Style(tok.Primary, tok.BgSurface).Bold())
 	}
 }
 
 func (m *ArtDemoModel) inspectorLayer(ctx pulse.FrameContext, canvasW, canvasH int, artRect layout.Rect) gfx.Layer {
-	modalW := min(58, max(36, artRect.W-8))
-	modalH := min(13, max(10, artRect.H-4))
+	modalW := min(62, max(38, artRect.W-6))
+	modalH := min(14, max(11, artRect.H-3))
 
 	modal := widget.NewModal("Liquid Glass · Dither Inspector", modalW, modalH)
 	modal.Material = m.material()
@@ -431,37 +626,70 @@ func (m *ArtDemoModel) inspectorLayer(ctx pulse.FrameContext, canvasW, canvasH i
 		valSt := ctx.Style(tok.FgBase, bg)
 		dimSt := ctx.Style(tok.FgSubtle, bg)
 
-		// Split interior: left info column, right live dithered ImageView preview.
+		// Split interior: left specs + mini dither ramp, right live quantized ImageView preview.
 		innerRect := layout.Rect{W: inner.Width, H: inner.Height}
-		previewW := min(22, max(12, inner.Width*42/100))
+		previewW := min(24, max(14, inner.Width*42/100))
 		cols := layout.SplitRow(innerRect, 2, layout.Flex(1), layout.Fixed(previewW))
 		leftCol := cols[0]
 		rightCol := cols[1]
 
+		// Vertical hairline separator between info column and preview.
+		sepX := rightCol.X - 1
+		if sepX > leftCol.X && sepX < inner.Width {
+			sepSt := ctx.Style(tok.Border, bg)
+			for y := 0; y < inner.Height; y++ {
+				inner.Set(sepX, y, '│', sepSt)
+			}
+		}
+
+		spaceStr := "sRGB"
+		if m.linearDither {
+			spaceStr = "linear-light (l)"
+		}
 		lines := []struct{ k, v string }{
-			{"Art:", m.art.Kind.String()},
-			{"Subcell:", m.artCanvasSummary()},
-			{"Dither:", m.art.Dither.String()},
-			{"Kernel:", ditherDescription(m.art.Dither)},
-			{"Surface:", m.material().String()},
-			{"Preview:", m.imgView.Mode.String() + " (m)"},
+			{"SCENE", m.art.Kind.String()},
+			{"MODE", m.artCanvasSummary()},
+			{"DITHER", m.art.Dither.String()},
+			{"KERNEL", ditherDescription(m.art.Dither)},
+			{"SPACE", spaceStr},
+			{"GLASS", m.material().String() + " (g)"},
+			{"IMG", m.imgView.Mode.String() + " (m)"},
 		}
 		for i, ln := range lines {
 			y := i
-			if y >= leftCol.H {
+			if y >= leftCol.H-2 {
 				break
 			}
 			inner.WriteString(leftCol.X+1, y, ln.k, keySt)
-			inner.WriteString(leftCol.X+10, y, widget.TruncateToWidth(ln.v, max(0, leftCol.W-10)), valSt)
+			inner.WriteString(leftCol.X+9, y, widget.TruncateToWidth(ln.v, max(0, leftCol.W-9)), valSt)
 		}
-		if leftCol.H >= 8 {
-			hint := "0 B/op · pure stdlib"
+
+		// Live dither ramp bar inside inspector showing active kernel grain.
+		if leftCol.H >= 9 && leftCol.W >= 14 {
+			rampY := leftCol.H - 3
+			inner.WriteString(leftCol.X+1, rampY, "RAMP", dimSt)
+			rw := max(4, leftCol.W-9)
+			tmp := gfx.NewBuffer(rw, 1)
+			if !ctx.Caps.NoColor {
+				gfx.DitherGradientRect(tmp, 0, 0, rw, 1, ctx.Color(tok.BgBase), ctx.Color(tok.Accent), false, m.art.Dither, "")
+			} else {
+				gfx.DitherGradientRect(tmp, 0, 0, rw, 1, gfx.NoColor(), gfx.NoColor(), false, m.art.Dither, gfx.RampASCII)
+			}
+			for x := 0; x < rw; x++ {
+				c := tmp.At(x, 0)
+				inner.Set(leftCol.X+8+x, rampY, c.Rune, c.Style)
+			}
+		}
+
+		if leftCol.H >= 10 {
+			hint := "3×3 blur · 0 B/op · pure stdlib"
 			inner.WriteString(leftCol.X+1, leftCol.H-1, widget.TruncateToWidth(hint, max(0, leftCol.W-1)), dimSt)
 		}
 
-		// Right column: live dithered synthetic rings preview via widget.ImageView.
+		// Right column: live theme-quantized / Edge-ASCII radial rings preview.
 		if rightCol.W >= 6 && rightCol.H >= 4 {
-			inner.WriteString(rightCol.X, 0, widget.TruncateToWidth("Radial Rings (64×64)", rightCol.W), dimSt)
+			title := fmt.Sprintf("Rings · %s", m.imgView.Mode.String())
+			inner.WriteString(rightCol.X, 0, widget.TruncateToWidth(title, rightCol.W), dimSt)
 			imgH := rightCol.H - 1
 			imgBuf := gfx.NewBuffer(rightCol.W, imgH)
 			m.imgView.Render(ctx, imgBuf)
@@ -491,9 +719,25 @@ func (m *ArtDemoModel) material() gfx.Material {
 }
 
 func (m *ArtDemoModel) artCanvasSummary() string {
+	if m.hasMedia {
+		if m.player.IsAnimated() {
+			return fmt.Sprintf("6D+10D Shape ASCII · %d frames", m.player.FrameCount())
+		}
+		return "6D+10D Shape ASCII · " + m.mediaName
+	}
+	rm := m.art.RenderMode
+	if rm != gfx.ArtModeAuto {
+		return rm.String()
+	}
 	switch m.art.Kind {
-	case widget.ArtPlasma, widget.ArtSphere:
+	case widget.ArtPlasma, widget.ArtSphere, widget.ArtTorus:
 		return "W×2H HalfBlock"
+	case widget.ArtShapeMetaballs, widget.ArtShapeSilhouette:
+		return "6D+10D Shape ASCII"
+	case widget.ArtFlowField:
+		return "Directional ASCII"
+	case widget.ArtDitherCompare:
+		return "8-Kernel Strip"
 	case widget.ArtContour, widget.ArtWave:
 		return "2W×4H Braille"
 	case widget.ArtDitherGradient:
@@ -505,6 +749,12 @@ func (m *ArtDemoModel) artCanvasSummary() string {
 
 func ditherDescription(mode gfx.DitherMode) string {
 	switch mode {
+	case gfx.DitherBlueNoise:
+		return "16×16 void-cluster"
+	case gfx.DitherJarvis:
+		return "12-tap JJN ÷48"
+	case gfx.DitherStucki:
+		return "12-tap Stucki ÷42"
 	case gfx.DitherBayer8:
 		return "8×8 ordered"
 	case gfx.DitherBayer4:
@@ -556,7 +806,55 @@ func blitBuffer(dst, src *gfx.Buffer, x, y int) {
 }
 
 func main() {
+	imgPath := flag.String("image", "", "path to a JPEG, PNG, or animated GIF to render with 6D+10D shape-matching ASCII")
+	colorFlag := flag.String("color", "mono", "shape-ASCII color mode: mono, truecolor, or dualcolor")
+	charsetFlag := flag.String("charset", "full", "shape-ASCII charset: full, editorial, clean, or minimal")
+	fitFlag := flag.String("fit", "cover", "image fit mode: cover, contain, or stretch")
+	autoLevels := flag.Bool("auto-levels", false, "stretch image luminance automatically via percentiles")
+	flag.Parse()
+
 	model := NewArtDemoModel()
+	if *imgPath != "" {
+		if err := model.player.LoadFile(*imgPath); err != nil {
+			fmt.Fprintf(os.Stderr, "pulse artdemo: failed to load %s: %v\n", *imgPath, err)
+			os.Exit(1)
+		}
+		model.hasMedia = true
+		model.mediaName = *imgPath
+		model.showInspector = false
+		switch *colorFlag {
+		case "truecolor":
+			model.player.Opts.ColorMode = gfx.ShapeTrueColor
+			model.shapeColorIdx = 1
+		case "dualcolor":
+			model.player.Opts.ColorMode = gfx.ShapeDualColor
+			model.shapeColorIdx = 2
+		default:
+			model.player.Opts.ColorMode = gfx.ShapeMono
+			model.shapeColorIdx = 0
+		}
+		for i, cs := range shapeCharsetOrder {
+			if cs.name == *charsetFlag {
+				model.player.Opts.Charset = cs.chars
+				model.shapeCharIdx = i
+				break
+			}
+		}
+		switch *fitFlag {
+		case "contain":
+			model.player.Opts.FitMode = gfx.ShapeFitContain
+		case "stretch":
+			model.player.Opts.FitMode = gfx.ShapeFitStretch
+		default:
+			model.player.Opts.FitMode = gfx.ShapeFitCover
+		}
+		model.player.Opts.AutoLevels = *autoLevels
+		if !model.player.IsAnimated() {
+			model.paused = true
+			model.art.Paused = true
+		}
+	}
+
 	p := pulse.NewProgram(model, pulse.WithTheme(theme.Midnight()))
 	if err := p.Run(context.Background()); err != nil {
 		fmt.Fprintf(os.Stderr, "pulse artdemo error: %v\n", err)

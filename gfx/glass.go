@@ -208,73 +208,187 @@ func ApplyGlassRect(buf *Buffer, x, y, w, h int, opts GlassOpts) {
 	// Hoist constant tint CIELAB conversion outside the per-cell loop.
 	tintL, tintA, tintB := rgbToLAB(tint.R, tint.G, tint.B)
 
+	useBlur := (opts.Material == MaterialGlass || opts.Material == MaterialBlurred)
+	const maxBlurW = 512
+	var blurStack [3][maxBlurW][3]uint8
+	rw := xEnd - xStart
+	if useBlur && rw <= maxBlurW {
+		prevRow := blurStack[0][:rw]
+		curRow := blurStack[1][:rw]
+		nextRow := blurStack[2][:rw]
+
+		// Preload the first row once.
+		base0 := yStart * buf.Width
+		for i := 0; i < rw; i++ {
+			curRow[i] = effectiveBackdropRGB(&buf.Cells[base0+xStart+i], opts.Dark)
+		}
+		copy(prevRow, curRow)
+
+		for row := yStart; row < yEnd; row++ {
+			if row+1 < yEnd {
+				nBase := (row + 1) * buf.Width
+				for i := 0; i < rw; i++ {
+					nextRow[i] = effectiveBackdropRGB(&buf.Cells[nBase+xStart+i], opts.Dark)
+				}
+			} else {
+				copy(nextRow, curRow)
+			}
+
+			base := row * buf.Width
+			ty := clamp01(float64(row-y) / hDenom)
+			for i := 0; i < rw; i++ {
+				col := xStart + i
+				cell := &buf.Cells[base+col]
+				baseBg := blur3x3RGB(prevRow, curRow, nextRow, i, rw)
+				baseFg := resolvedColor(cell.Style.Fg, opts.Dark, false)
+				applyGlassCell(cell, baseBg, baseFg, col, row, ty, opts, tintL, tintA, tintB, alpha, vibrancy, glow, noiseAmp)
+			}
+			prevRow, curRow, nextRow = curRow, nextRow, prevRow
+		}
+		return
+	}
+
 	for row := yStart; row < yEnd; row++ {
 		base := row * buf.Width
 		ty := clamp01(float64(row-y) / hDenom)
 
 		for col := xStart; col < xEnd; col++ {
 			cell := &buf.Cells[base+col]
-			baseBg := resolvedColor(cell.Style.Bg, opts.Dark, true)
+			bgRGB := effectiveBackdropRGB(cell, opts.Dark)
+			baseBg := RGB(bgRGB[0], bgRGB[1], bgRGB[2])
 			baseFg := resolvedColor(cell.Style.Fg, opts.Dark, false)
-
-			var newBg Color
-			var fgFade float64
-
-			switch opts.Material {
-			case MaterialClear:
-				newBg = lerpToLAB(baseBg, tintL, tintA, tintB, alpha)
-				fgFade = clamp01(0.25 + alpha*0.50)
-
-			case MaterialBlurred:
-				newBg = lerpToLAB(baseBg, tintL, tintA, tintB, alpha)
-				if noiseAmp > 0 {
-					newBg = addMonochromeDelta(newBg, frostGrain(col, row)*noiseAmp)
-				}
-				fgFade = 0.72
-				cell.Style.Attrs |= AttrDim
-
-			case MaterialGlass:
-				br, bg, bb := colorToFloat(baseBg)
-				br, bg, bb = boostVibrancy(br, bg, bb, vibrancy)
-				lum := 0.2126*br + 0.7152*bg + 0.0722*bb
-
-				// Luminance-adaptive tint alpha keeps contrast stable over both dark
-				// and bright backdrop regions.
-				var adaptAlpha float64
-				if opts.Dark {
-					adaptAlpha = clamp01(alpha + lum*0.18)
-				} else {
-					adaptAlpha = clamp01(alpha + (1.0-lum)*0.18)
-				}
-
-				vibrantBg := RGB(clampByte(br), clampByte(bg), clampByte(bb))
-				newBg = lerpToLAB(vibrantBg, tintL, tintA, tintB, adaptAlpha)
-
-				// Top-to-bottom vertical optical sheen: subtle lift at top, gentle depth at bottom.
-				var lift, depth float64
-				if opts.Dark {
-					lift = 0.075 * max(glow, 0.25)
-					depth = 0.045 * max(glow, 0.25)
-				} else {
-					lift = 0.060 * max(glow, 0.25)
-					depth = 0.032 * max(glow, 0.25)
-				}
-				sheen := (1.0-ty)*lift - ty*depth
-				if noiseAmp > 0 {
-					sheen += frostGrain(col, row) * noiseAmp
-				}
-				newBg = addMonochromeDelta(newBg, sheen)
-				if opts.Dark {
-					fgFade = 0.64
-				} else {
-					fgFade = 0.56
-				}
-				cell.Style.Attrs |= AttrDim
-			}
-
-			cell.Style.Bg = newBg
-			cell.Style.Fg = lerpSRGB(baseFg, newBg, fgFade)
+			applyGlassCell(cell, baseBg, baseFg, col, row, ty, opts, tintL, tintA, tintB, alpha, vibrancy, glow, noiseAmp)
 		}
+	}
+}
+
+func isDenseBlockRune(r rune) bool {
+	switch r {
+	case '▀', '▄', '▌', '▐', '█', '▁', '▂', '▃', '▅', '▆', '▇', '░', '▒', '▓',
+		'▘', '▝', '▖', '▞', '▛', '▗', '▚', '▜', '▙', '▟':
+		return true
+	default:
+		return false
+	}
+}
+
+// effectiveBackdropRGB integrates both Fg and Bg for graphical half-block/shade
+// cells so frosted glass captures the true visual luminance & hue behind it.
+func effectiveBackdropRGB(cell *Cell, dark bool) [3]uint8 {
+	bg := resolvedColor(cell.Style.Bg, dark, true)
+	if !isDenseBlockRune(cell.Rune) || !cell.Style.Fg.IsSet() {
+		return [3]uint8{bg.R, bg.G, bg.B}
+	}
+	fg := resolvedColor(cell.Style.Fg, dark, false)
+	w := 0.50
+	switch cell.Rune {
+	case '█':
+		w = 1.0
+	case '░':
+		w = 0.25
+	case '▒':
+		w = 0.50
+	case '▓':
+		w = 0.75
+	}
+	return [3]uint8{
+		uint8(math.Round(float64(bg.R)*(1-w) + float64(fg.R)*w)),
+		uint8(math.Round(float64(bg.G)*(1-w) + float64(fg.G)*w)),
+		uint8(math.Round(float64(bg.B)*(1-w) + float64(fg.B)*w)),
+	}
+}
+
+func blur3x3RGB(prev, cur, next [][3]uint8, i, rw int) Color {
+	il := max(0, i-1)
+	ir := min(rw-1, i+1)
+	// Weighted tent kernel: center 4, cardinal 2, diagonal 1 (sum = 16).
+	r := int(prev[il][0]) + 2*int(prev[i][0]) + int(prev[ir][0]) +
+		2*int(cur[il][0]) + 4*int(cur[i][0]) + 2*int(cur[ir][0]) +
+		int(next[il][0]) + 2*int(next[i][0]) + int(next[ir][0])
+	g := int(prev[il][1]) + 2*int(prev[i][1]) + int(prev[ir][1]) +
+		2*int(cur[il][1]) + 4*int(cur[i][1]) + 2*int(cur[ir][1]) +
+		int(next[il][1]) + 2*int(next[i][1]) + int(next[ir][1])
+	b := int(prev[il][2]) + 2*int(prev[i][2]) + int(prev[ir][2]) +
+		2*int(cur[il][2]) + 4*int(cur[i][2]) + 2*int(cur[ir][2]) +
+		int(next[il][2]) + 2*int(next[i][2]) + int(next[ir][2])
+	return RGB(uint8((r+8)>>4), uint8((g+8)>>4), uint8((b+8)>>4))
+}
+
+func applyGlassCell(cell *Cell, baseBg, baseFg Color, col, row int, ty float64, opts GlassOpts, tintL, tintA, tintB, alpha, vibrancy, glow, noiseAmp float64) {
+	var newBg Color
+	var fgFade float64
+	block := isDenseBlockRune(cell.Rune)
+
+	switch opts.Material {
+	case MaterialClear:
+		newBg = lerpToLAB(baseBg, tintL, tintA, tintB, alpha)
+		fgFade = clamp01(0.25 + alpha*0.50)
+
+	case MaterialBlurred:
+		newBg = lerpToLAB(baseBg, tintL, tintA, tintB, alpha)
+		if noiseAmp > 0 {
+			newBg = addMonochromeDelta(newBg, frostGrain(col, row)*noiseAmp)
+		}
+		if block {
+			fgFade = 0.94
+		} else {
+			fgFade = 0.72
+		}
+		cell.Style.Attrs |= AttrDim
+
+	case MaterialGlass:
+		br, bg, bb := colorToFloat(baseBg)
+		br, bg, bb = boostVibrancy(br, bg, bb, vibrancy)
+		lum := 0.2126*br + 0.7152*bg + 0.0722*bb
+
+		// Luminance-adaptive tint alpha keeps contrast stable over both dark
+		// and bright backdrop regions.
+		var adaptAlpha float64
+		if opts.Dark {
+			adaptAlpha = clamp01(alpha + lum*0.24)
+		} else {
+			adaptAlpha = clamp01(alpha + (1.0-lum)*0.18)
+		}
+
+		vibrantBg := RGB(clampByte(br), clampByte(bg), clampByte(bb))
+		newBg = lerpToLAB(vibrantBg, tintL, tintA, tintB, adaptAlpha)
+
+		// Top-to-bottom vertical optical sheen: subtle lift at top, gentle depth at bottom.
+		var lift, depth float64
+		if opts.Dark {
+			lift = 0.075 * max(glow, 0.25)
+			depth = 0.045 * max(glow, 0.25)
+		} else {
+			lift = 0.060 * max(glow, 0.25)
+			depth = 0.032 * max(glow, 0.25)
+		}
+		sheen := (1.0-ty)*lift - ty*depth
+		if noiseAmp > 0 {
+			sheen += frostGrain(col, row) * noiseAmp
+		}
+		newBg = addMonochromeDelta(newBg, sheen)
+		if block {
+			// Strongly soften dense half-block/shade backdrops so floating text reads crisply.
+			fgFade = 0.92
+		} else if opts.Dark {
+			fgFade = 0.64
+		} else {
+			fgFade = 0.56
+		}
+		cell.Style.Attrs |= AttrDim
+	}
+
+	cell.Style.Bg = newBg
+	if block && (opts.Material == MaterialGlass || opts.Material == MaterialBlurred) {
+		cell.Style.Fg = lerpSRGB(baseFg, newBg, fgFade)
+		// Replace sharp solid/half-block glyphs inside frosted glass with a smooth
+		// subtle tint surface so hard vertical stripes never chop behind text.
+		if cell.Rune == '▀' || cell.Rune == '▄' || cell.Rune == '▌' || cell.Rune == '▐' || cell.Rune == '█' {
+			cell.Rune = ' '
+			cell.Width = 1
+		}
+	} else {
+		cell.Style.Fg = lerpSRGB(baseFg, newBg, fgFade)
 	}
 }
 

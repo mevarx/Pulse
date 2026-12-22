@@ -56,8 +56,26 @@ var bannerFont = map[rune]bannerGlyph{
 	'.': {w: 2, rows: [5]uint8{0b00, 0b00, 0b00, 0b11, 0b11}},
 	'/': {w: 5, rows: [5]uint8{0b00001, 0b00010, 0b00100, 0b01000, 0b10000}},
 	':': {w: 2, rows: [5]uint8{0b00, 0b11, 0b00, 0b11, 0b00}},
-	'!': {w: 2, rows: [5]uint8{0b11, 0b11, 0b11, 0b00, 0b11}},
-	'?': {w: 5, rows: [5]uint8{0b01110, 0b10001, 0b00110, 0b00000, 0b00100}},
+	'!':  {w: 2, rows: [5]uint8{0b11, 0b11, 0b11, 0b00, 0b11}},
+	'?':  {w: 5, rows: [5]uint8{0b01110, 0b10001, 0b00110, 0b00000, 0b00100}},
+	'_':  {w: 4, rows: [5]uint8{0b0000, 0b0000, 0b0000, 0b0000, 0b1111}},
+	'+':  {w: 5, rows: [5]uint8{0b00000, 0b00100, 0b01110, 0b00100, 0b00000}},
+	'=':  {w: 4, rows: [5]uint8{0b0000, 0b1111, 0b0000, 0b1111, 0b0000}},
+	'(':  {w: 3, rows: [5]uint8{0b010, 0b100, 0b100, 0b100, 0b010}},
+	')':  {w: 3, rows: [5]uint8{0b010, 0b001, 0b001, 0b001, 0b010}},
+	'[':  {w: 3, rows: [5]uint8{0b110, 0b100, 0b100, 0b100, 0b110}},
+	']':  {w: 3, rows: [5]uint8{0b011, 0b001, 0b001, 0b001, 0b011}},
+	'*':  {w: 5, rows: [5]uint8{0b10101, 0b01110, 0b11111, 0b01110, 0b10101}},
+	'#':  {w: 5, rows: [5]uint8{0b01010, 0b11111, 0b01010, 0b11111, 0b01010}},
+	',':  {w: 2, rows: [5]uint8{0b00, 0b00, 0b00, 0b01, 0b10}},
+	';':  {w: 2, rows: [5]uint8{0b00, 0b01, 0b00, 0b01, 0b10}},
+	'\'': {w: 2, rows: [5]uint8{0b10, 0b10, 0b00, 0b00, 0b00}},
+	'"':  {w: 3, rows: [5]uint8{0b101, 0b101, 0b000, 0b000, 0b000}},
+	'<':  {w: 4, rows: [5]uint8{0b0010, 0b0100, 0b1000, 0b0100, 0b0010}},
+	'>':  {w: 4, rows: [5]uint8{0b0100, 0b0010, 0b0001, 0b0010, 0b0100}},
+	'\\': {w: 5, rows: [5]uint8{0b10000, 0b01000, 0b00100, 0b00010, 0b00001}},
+	'|':  {w: 2, rows: [5]uint8{0b10, 0b10, 0b10, 0b10, 0b10}},
+	'~':  {w: 5, rows: [5]uint8{0b00000, 0b01001, 0b10110, 0b00000, 0b00000}},
 }
 
 func lookupBannerGlyph(r rune) bannerGlyph {
@@ -154,14 +172,22 @@ func RenderBanner(dst *Buffer, x, y int, text string, fg, bg Color, gradient []C
 // DrawPlasma renders a procedural animated plasma/aurora field into rectangle
 // (x, y, w, h) of dst using dithered half-blocks. Ordered modes run with 0 allocs.
 func DrawPlasma(dst *Buffer, x, y, w, h int, phase float64, stops []Color, mode DitherMode) {
+	DrawPlasmaMode(dst, x, y, w, h, phase, stops, mode, ArtModeHalfBlock, true)
+}
+
+// DrawPlasmaMode renders a domain-warped procedural plasma/aurora field into
+// rectangle (x, y, w, h) of dst using renderMode (HalfBlock, Braille, ASCII,
+// EdgeASCII, or Blocks) and optional linear-light error diffusion.
+func DrawPlasmaMode(dst *Buffer, x, y, w, h int, phase float64, stops []Color, mode DitherMode, renderMode ArtRenderMode, linear bool) {
 	if dst == nil || w <= 0 || h <= 0 || dst.Width <= 0 || dst.Height <= 0 {
 		return
 	}
-	var defaultStops = [4]Color{
-		RGB(18, 24, 58),
-		RGB(44, 132, 198),
-		RGB(122, 88, 214),
-		RGB(68, 206, 188),
+	var defaultStops = [5]Color{
+		RGB(12, 16, 36),
+		RGB(36, 68, 138),
+		RGB(64, 148, 224),
+		RGB(138, 102, 228),
+		RGB(86, 222, 198),
 	}
 	pal := stops
 	if len(pal) < 2 {
@@ -190,10 +216,35 @@ func DrawPlasma(dst *Buffer, x, y, w, h int, phase float64, stops []Color, mode 
 		return
 	}
 
+	// Route non-half-block modes through shared ASCII / Blocks / Braille pipeline.
+	if renderMode == ArtModeASCII || renderMode == ArtModeEdgeASCII || renderMode == ArtModeBlocks || renderMode == ArtModeBraille {
+		pw, ph := w, h
+		if renderMode == ArtModeBraille {
+			pw, ph = w*2, h*4
+		}
+		grid := NewPixelGrid(pw, ph)
+		lumBuf := make([]float32, pw*ph)
+		invW := 1.0 / float64(max(1, pw))
+		invH := 1.0 / float64(max(1, ph))
+		for py := 0; py < ph; py++ {
+			ny := float64(py) * invH
+			off := py * pw
+			for px := 0; px < pw; px++ {
+				nx := float64(px) * invW
+				v := plasmaSample(nx, ny, phase)
+				lumBuf[off+px] = float32(v)
+				lutIdx := max(0, min(lutN-1, int(v*float64(lutN-1)+0.5)))
+				grid.Pixels[off+px] = lut[lutIdx]
+			}
+		}
+		renderArtGrid(dst, x, y, w, h, grid, lumBuf, pal, mode, renderMode, linear)
+		return
+	}
+
 	invW := 1.0 / float64(max(1, w))
 	invH := 1.0 / float64(max(1, h*2))
 
-	if mode == DitherFloydSteinberg || mode == DitherAtkinson {
+	if mode.IsErrorDiffusion() {
 		grid := NewPixelGrid(w, h*2)
 		for py := 0; py < h*2; py++ {
 			ny := float64(py) * invH
@@ -205,13 +256,18 @@ func DrawPlasma(dst *Buffer, x, y, w, h int, phase float64, stops []Color, mode 
 				grid.Pixels[rowOff+px] = lut[lutIdx]
 			}
 		}
-		DitherGridInto(grid, grid, pal, mode)
+		ditherGridIntoSpace(grid, grid, pal, mode, linear)
 		hc := &HalfBlockCanvas{CellW: w, CellH: h, Width: w, Height: h * 2, Pixels: grid.Pixels}
 		hc.Render(dst, x, y)
 		return
 	}
 
+	// Ordered / un-dithered fast path: 0 B/op, 0 allocs/op.
+	// Quantize across a finer 16-band perceptual ramp when ordered dithering so
+	// gradients flow silkily instead of showing giant flat stop blocks.
 	stopCount := float64(len(pal) - 1)
+	useRefined := mode == DitherBlueNoise || mode == DitherIGN
+	refinedCount := float64(lutN - 1)
 	for row := y0; row < y1; row++ {
 		pyTop := (row - y) * 2
 		pyBot := pyTop + 1
@@ -225,9 +281,20 @@ func DrawPlasma(dst *Buffer, x, y, w, h int, phase float64, stops []Color, mode 
 
 			var cTop, cBot Color
 			if mode == DitherNone {
-				cTop = lut[max(0, min(lutN-1, int(vTop*float64(lutN-1)+0.5)))]
-				cBot = lut[max(0, min(lutN-1, int(vBot*float64(lutN-1)+0.5)))]
+				cTop = lut[max(0, min(lutN-1, int(vTop*refinedCount+0.5)))]
+				cBot = lut[max(0, min(lutN-1, int(vBot*refinedCount+0.5)))]
+			} else if useRefined {
+				// Blue noise / IGN dither across 16 perceptual sub-bands for silky aurora feel.
+				const bands = 15.0
+				thTop := OrderedThreshold(px, pyTop, mode) - 0.5
+				thBot := OrderedThreshold(px, pyBot, mode) - 0.5
+				bTop := clamp01(math.Floor(vTop*bands+0.5+thTop) / bands)
+				bBot := clamp01(math.Floor(vBot*bands+0.5+thBot) / bands)
+				cTop = lut[max(0, min(lutN-1, int(bTop*refinedCount+0.5)))]
+				cBot = lut[max(0, min(lutN-1, int(bBot*refinedCount+0.5)))]
 			} else {
+				// Classic Bayer ordered dither between adjacent palette stops with subtle
+				// intermediate tone blending for crisp retro-modern texture.
 				iTop := max(0, min(len(pal)-1, int(math.Floor(vTop*stopCount+OrderedThreshold(px, pyTop, mode)))))
 				iBot := max(0, min(len(pal)-1, int(math.Floor(vBot*stopCount+OrderedThreshold(px, pyBot, mode)))))
 				cTop = pal[iTop]
@@ -244,13 +311,20 @@ func DrawPlasma(dst *Buffer, x, y, w, h int, phase float64, stops []Color, mode 
 }
 
 func plasmaSample(nx, ny, phase float64) float64 {
-	dx := nx - 0.5
-	dy := ny - 0.5
-	s1 := math.Sin(nx*5.2 + phase)
-	s2 := math.Sin(ny*4.4 - phase*0.75)
-	s3 := math.Sin((nx+ny)*3.8 + phase*0.55)
-	s4 := math.Sin(math.Hypot(dx, dy)*9.0 - phase*1.15)
-	return clamp01(0.5 + 0.125*(s1+s2+s3+s4))
+	// Gentle domain warping yields fluid aurora ribbons without boxy checker bands.
+	wx := nx + 0.08*math.Sin(ny*5.6+phase*0.55)
+	wy := ny + 0.08*math.Cos(nx*4.8-phase*0.45)
+	dx := wx - 0.5
+	dy := wy - 0.5
+	s1 := math.Sin(wx*5.0 + phase*0.9)
+	s2 := math.Sin(wy*4.2 - phase*0.72)
+	s3 := math.Sin((wx+wy)*3.6 + phase*0.52)
+	s4 := math.Sin(math.Hypot(dx, dy)*8.5 - phase*1.05)
+	raw := 0.5 + 0.14*(s1+s2+s3+s4)
+	// Soft vignette keeps extreme edges harmonized with the base surface.
+	r2 := (nx-0.5)*(nx-0.5) + (ny-0.5)*(ny-0.5)
+	vig := 1.0 - 0.22*clamp01(r2*1.8)
+	return clamp01(raw * vig)
 }
 
 // DrawContour renders animated topographic elevation contour lines into
@@ -342,6 +416,13 @@ func DrawWave(dst *Buffer, x, y, w, h int, phase float64, from, to Color) {
 // (x, y, w, h) of dst using dithered half-blocks, showcasing ordered vs.
 // error-diffusion shading across palette.
 func DrawShadedSphere(dst *Buffer, x, y, w, h int, phase float64, palette []Color, mode DitherMode) {
+	DrawShadedSphereMode(dst, x, y, w, h, phase, palette, mode, ArtModeHalfBlock, true)
+}
+
+// DrawShadedSphereMode renders a rotating 3D Lambertian + Blinn-Phong sphere
+// with Fresnel rim glow into (x, y, w, h) of dst using renderMode and optional
+// linear-light error diffusion.
+func DrawShadedSphereMode(dst *Buffer, x, y, w, h int, phase float64, palette []Color, mode DitherMode, renderMode ArtRenderMode, linear bool) {
 	if dst == nil || w <= 0 || h <= 0 || dst.Width <= 0 || dst.Height <= 0 {
 		return
 	}
@@ -358,18 +439,37 @@ func DrawShadedSphere(dst *Buffer, x, y, w, h int, phase float64, palette []Colo
 	}
 
 	pw, ph := w, h*2
+	switch renderMode {
+	case ArtModeASCII, ArtModeEdgeASCII, ArtModeBlocks:
+		pw, ph = w, h
+	case ArtModeBraille:
+		pw, ph = w*2, h*4
+	}
 	grid := NewPixelGrid(pw, ph)
+	lumBuf := make([]float32, pw*ph)
 
 	cx := float64(pw-1) * 0.5
 	cy := float64(ph-1) * 0.5
-	radius := math.Min(float64(pw), float64(ph)) * 0.44
-	if radius < 1 {
-		radius = 1
+	radiusX := float64(pw) * 0.44
+	radiusY := float64(ph) * 0.44
+	if renderMode == ArtModeASCII || renderMode == ArtModeEdgeASCII || renderMode == ArtModeBlocks {
+		// Terminal cells are ~2:1 tall-to-wide, so double horizontal scale keeps the sphere round.
+		radiusY = math.Min(float64(ph)*0.45, float64(pw)*0.225)
+		radiusX = radiusY * 2.0
+	} else {
+		r := math.Min(float64(pw), float64(ph)) * 0.44
+		radiusX, radiusY = r, r
+	}
+	if radiusX < 1 {
+		radiusX = 1
+	}
+	if radiusY < 1 {
+		radiusY = 1
 	}
 
 	// Orbiting directional light vector normalized on the upper hemisphere.
 	lx := math.Cos(phase) * 0.72
-	ly := -0.42
+	ly := -0.44
 	lz := math.Sqrt(max(0.01, 1.0-lx*lx-ly*ly))
 
 	bgCol := pal[0]
@@ -377,24 +477,34 @@ func DrawShadedSphere(dst *Buffer, x, y, w, h int, phase float64, palette []Colo
 	midCol := pal[len(pal)/2]
 
 	for py := 0; py < ph; py++ {
-		ny := (float64(py) - cy) / radius
+		ny := (float64(py) - cy) / radiusY
 		off := py * pw
 		for px := 0; px < pw; px++ {
-			nx := (float64(px) - cx) / radius
+			nx := (float64(px) - cx) / radiusX
 			r2 := nx*nx + ny*ny
 			if r2 > 1.0 {
-				grid.Pixels[off+px] = bgCol
+				// Subtle atmospheric halo just outside the sphere rim.
+				halo := math.Exp(-(r2-1.0)*7.5) * 0.14
+				if halo > 0.015 {
+					grid.Pixels[off+px] = LerpLAB(bgCol, midCol, halo)
+					lumBuf[off+px] = float32(halo)
+				} else {
+					grid.Pixels[off+px] = bgCol
+				}
 				continue
 			}
 			nz := math.Sqrt(1.0 - r2)
-			// Lambertian diffuse + subtle Phong specular rim + ambient floor.
+			// Lambertian diffuse + Blinn-Phong specular + Fresnel rim + subtle floor bounce.
 			ndotl := max(0.0, nx*lx+ny*ly+nz*lz)
 			hx, hy, hz := lx, ly, lz+1.0
 			hLen := math.Sqrt(hx*hx + hy*hy + hz*hz)
 			ndoth := max(0.0, (nx*hx+ny*hy+nz*hz)/hLen)
-			spec := math.Pow(ndoth, 18.0) * 0.35
-			shade := clamp01(0.08 + 0.82*ndotl + spec)
+			spec := math.Pow(ndoth, 20.0) * 0.42
+			rim := math.Pow(1.0-nz, 3.2) * 0.30
+			bounce := max(0.0, ny) * 0.12
+			shade := clamp01(0.07 + 0.76*ndotl + spec + rim + bounce)
 
+			lumBuf[off+px] = float32(shade)
 			if shade < 0.5 {
 				grid.Pixels[off+px] = LerpLAB(bgCol, midCol, shade*2.0)
 			} else {
@@ -403,13 +513,5 @@ func DrawShadedSphere(dst *Buffer, x, y, w, h int, phase float64, palette []Colo
 		}
 	}
 
-	DitherGridInto(grid, grid, pal, mode)
-	hc := &HalfBlockCanvas{
-		CellW:  w,
-		CellH:  h,
-		Width:  pw,
-		Height: ph,
-		Pixels: grid.Pixels,
-	}
-	hc.Render(dst, x, y)
+	renderArtGridRamp(dst, x, y, w, h, grid, lumBuf, pal, mode, renderMode, linear, RampASCII, 0.28)
 }

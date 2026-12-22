@@ -121,3 +121,81 @@ func TestDrawPlasmaContourWaveAndSphere(t *testing.T) {
 		}
 	})
 }
+
+func TestStyledBannersTorusFlowAndCompare(t *testing.T) {
+	t.Parallel()
+
+	t.Run("styled_banners", func(t *testing.T) {
+		t.Parallel()
+		grad := []Color{RGB(96, 165, 250), RGB(192, 132, 252)}
+		for _, style := range []BannerStyle{BannerBlock, BannerShadow, BannerHalfBlock, BannerASCII} {
+			w, h := StyledBannerSize("PULSE", style)
+			if w <= 0 || h <= 0 {
+				t.Fatalf("style %s returned invalid size %dx%d", style, w, h)
+			}
+			buf := NewBuffer(w+2, h+1)
+			rw, rh := RenderStyledBanner(buf, 0, 0, "PULSE", RGB(240, 240, 255), RGB(14, 18, 28), grad, style)
+			if rw != w || rh != h {
+				t.Fatalf("style %s rendered (%d,%d), want (%d,%d)", style, rw, rh, w, h)
+			}
+			plain := buf.PlainText()
+			if strings.TrimSpace(plain) == "" {
+				t.Fatalf("style %s rendered blank banner", style)
+			}
+			if style == BannerASCII && strings.ContainsRune(plain, '█') {
+				t.Fatalf("BannerASCII emitted non-ASCII block glyph:\n%s", plain)
+			}
+		}
+	})
+
+	t.Run("torus_all_modes", func(t *testing.T) {
+		t.Parallel()
+		for _, rm := range []ArtRenderMode{ArtModeHalfBlock, ArtModeASCII, ArtModeEdgeASCII, ArtModeBraille, ArtModeBlocks} {
+			b1 := NewBuffer(36, 16)
+			b2 := NewBuffer(36, 16)
+			DrawTorus(b1, 0, 0, 36, 16, 0.4, nil, DitherBlueNoise, rm)
+			DrawTorus(b2, 0, 0, 36, 16, 1.8, nil, DitherBlueNoise, rm)
+			if strings.TrimSpace(b1.PlainText()) == "" && rm != ArtModeHalfBlock {
+				t.Fatalf("DrawTorus(%s) rendered blank", rm)
+			}
+			same := true
+			for i := range b1.Cells {
+				if b1.Cells[i] != b2.Cells[i] {
+					same = false
+					break
+				}
+			}
+			if same {
+				t.Fatalf("DrawTorus(%s) did not animate with phase", rm)
+			}
+		}
+	})
+
+	t.Run("flow_field", func(t *testing.T) {
+		t.Parallel()
+		b1 := NewBuffer(32, 12)
+		b2 := NewBuffer(32, 12)
+		DrawFlowField(b1, 0, 0, 32, 12, 0.2, nil, ArtModeAuto)
+		DrawFlowField(b2, 0, 0, 32, 12, 1.5, nil, ArtModeASCII)
+		if b1.PlainText() == b2.PlainText() {
+			t.Error("expected DrawFlowField auto vs ASCII to differ")
+		}
+		for _, c := range b2.Cells {
+			if c.Rune > 127 {
+				t.Fatalf("pure ASCII flow field emitted non-ASCII rune %q", c.Rune)
+			}
+		}
+	})
+
+	t.Run("dither_compare", func(t *testing.T) {
+		t.Parallel()
+		buf := NewBuffer(60, 24)
+		DrawDitherCompare(buf, 0, 0, 60, 24, 0.3, nil, true)
+		plain := buf.PlainText()
+		for _, label := range []string{"NONE", "BAYER", "BLUE NOISE", "JARVIS", "STUCKI", "ATKINSON"} {
+			if !strings.Contains(plain, label) {
+				t.Errorf("DrawDitherCompare missing label %q", label)
+			}
+		}
+	})
+}

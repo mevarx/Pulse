@@ -15,8 +15,11 @@ func TestDitherModeStringAndOrderedThresholds(t *testing.T) {
 		DitherBayer4:         "bayer4",
 		DitherBayer8:         "bayer8",
 		DitherIGN:            "ign",
+		DitherBlueNoise:      "blue-noise",
 		DitherFloydSteinberg: "floyd-steinberg",
 		DitherAtkinson:       "atkinson",
+		DitherJarvis:         "jarvis",
+		DitherStucki:         "stucki",
 	}
 	for mode, want := range names {
 		if got := mode.String(); got != want {
@@ -25,9 +28,9 @@ func TestDitherModeStringAndOrderedThresholds(t *testing.T) {
 	}
 
 	// Verify OrderedThreshold is strictly in [0, 1) across negative and positive coordinates.
-	for _, mode := range []DitherMode{DitherNone, DitherBayer2, DitherBayer4, DitherBayer8, DitherIGN} {
-		for y := -8; y < 16; y++ {
-			for x := -8; x < 16; x++ {
+	for _, mode := range []DitherMode{DitherNone, DitherBayer2, DitherBayer4, DitherBayer8, DitherBlueNoise, DitherIGN} {
+		for y := -8; y < 20; y++ {
+			for x := -8; x < 20; x++ {
 				v := OrderedThreshold(x, y, mode)
 				if v < 0 || v >= 1.0 {
 					t.Fatalf("OrderedThreshold(%d,%d,%s) = %v, want [0, 1)", x, y, mode, v)
@@ -45,6 +48,17 @@ func TestDitherModeStringAndOrderedThresholds(t *testing.T) {
 	}
 	if len(seen) != 64 {
 		t.Errorf("Bayer8 unique thresholds in 8x8 = %d, want 64", len(seen))
+	}
+
+	// Verify BlueNoise16 contains 256 unique values across a 16x16 tile.
+	seenBN := make(map[float64]bool, 256)
+	for y := 0; y < 16; y++ {
+		for x := 0; x < 16; x++ {
+			seenBN[OrderedThreshold(x, y, DitherBlueNoise)] = true
+		}
+	}
+	if len(seenBN) != 256 {
+		t.Errorf("BlueNoise16 unique thresholds in 16x16 = %d, want 256", len(seenBN))
 	}
 }
 
@@ -76,8 +90,11 @@ func TestDitherGridModesAndPaletteMembership(t *testing.T) {
 		DitherBayer4,
 		DitherBayer8,
 		DitherIGN,
+		DitherBlueNoise,
 		DitherFloydSteinberg,
 		DitherAtkinson,
+		DitherJarvis,
+		DitherStucki,
 	}
 
 	results := make(map[DitherMode]*PixelGrid, len(allModes))
@@ -94,7 +111,14 @@ func TestDitherGridModesAndPaletteMembership(t *testing.T) {
 		results[mode] = out
 	}
 
-	// Verify Bayer8, FloydSteinberg, and Atkinson produce distinct outputs on the gradient.
+	// Verify linear-light dithering keeps palette membership and differs from sRGB on midtones.
+	linFS := DitherGridLinear(src, palette, DitherFloydSteinberg)
+	for i, c := range linFS.Pixels {
+		if !palSet[c] {
+			t.Fatalf("linear FS pixel %d = %+v not in palette", i, c)
+		}
+	}
+
 	gridsEqual := func(a, b *PixelGrid) bool {
 		for i := range a.Pixels {
 			if a.Pixels[i] != b.Pixels[i] {
@@ -115,6 +139,18 @@ func TestDitherGridModesAndPaletteMembership(t *testing.T) {
 	if gridsEqual(results[DitherNone], results[DitherBayer8]) {
 		t.Error("expected DitherNone and Bayer8 outputs to differ")
 	}
+	if gridsEqual(results[DitherBayer8], results[DitherBlueNoise]) {
+		t.Error("expected Bayer8 and BlueNoise outputs to differ")
+	}
+	if gridsEqual(results[DitherFloydSteinberg], results[DitherJarvis]) {
+		t.Error("expected Floyd-Steinberg and Jarvis outputs to differ")
+	}
+	if gridsEqual(results[DitherJarvis], results[DitherStucki]) {
+		t.Error("expected Jarvis and Stucki outputs to differ")
+	}
+	if gridsEqual(results[DitherFloydSteinberg], linFS) {
+		t.Error("expected linear-light and sRGB Floyd-Steinberg outputs to differ")
+	}
 }
 
 func TestDitherGradientRect(t *testing.T) {
@@ -124,7 +160,7 @@ func TestDitherGradientRect(t *testing.T) {
 	to := RGB(120, 200, 255)
 
 	// Half-block 2-color gradient across ordered and error-diffusion modes.
-	for _, mode := range []DitherMode{DitherNone, DitherBayer4, DitherBayer8, DitherIGN, DitherFloydSteinberg, DitherAtkinson} {
+	for _, mode := range []DitherMode{DitherNone, DitherBayer4, DitherBayer8, DitherBlueNoise, DitherIGN, DitherFloydSteinberg, DitherJarvis, DitherStucki, DitherAtkinson} {
 		buf := NewBuffer(24, 6)
 		DitherGradientRect(buf, 0, 0, 24, 6, from, to, false, mode, "")
 		if buf.At(0, 0).Style.Bg != from {
@@ -146,7 +182,7 @@ func TestDitherGradientRect(t *testing.T) {
 	}
 }
 
-func TestRenderImageHalfBlockASCIIBraille(t *testing.T) {
+func TestRenderImageHalfBlockASCIIBrailleAndQuad(t *testing.T) {
 	t.Parallel()
 
 	// Synthetic 64x32 horizontal luminance + color gradient image.
@@ -162,7 +198,7 @@ func TestRenderImageHalfBlockASCIIBraille(t *testing.T) {
 		t.Parallel()
 		buf := NewBuffer(20, 8)
 		pal := []Color{RGB(0, 0, 0), RGB(255, 0, 0), RGB(0, 255, 0), RGB(0, 0, 255), RGB(255, 255, 255)}
-		RenderImageHalfBlock(buf, 0, 0, 20, 8, img, ImageOpts{Dither: DitherBayer8, Palette: pal})
+		RenderImageHalfBlock(buf, 0, 0, 20, 8, img, ImageOpts{Dither: DitherBlueNoise, Palette: pal, LinearDither: true})
 		nonZero := 0
 		for _, c := range buf.Cells {
 			if c.Style.Bg.IsSet() || c.Style.Fg.IsSet() {
@@ -187,6 +223,29 @@ func TestRenderImageHalfBlockASCIIBraille(t *testing.T) {
 		}
 	})
 
+	t.Run("edge_aware_ascii", func(t *testing.T) {
+		t.Parallel()
+		// Crisp white rectangle on black background should trigger Sobel directional edge strokes.
+		boxImg := image.NewNRGBA(image.Rect(0, 0, 48, 24))
+		for y := 6; y < 18; y++ {
+			for x := 10; x < 38; x++ {
+				boxImg.SetNRGBA(x, y, color.NRGBA{R: 255, G: 255, B: 255, A: 255})
+			}
+		}
+		buf := NewBuffer(24, 12)
+		RenderImageASCII(buf, 0, 0, 24, 12, boxImg, ImageOpts{EdgeAware: true, EdgeThreshold: 0.18, Colorize: true})
+		foundEdge := false
+		for _, c := range buf.Cells {
+			if c.Rune == '-' || c.Rune == '|' || c.Rune == '/' || c.Rune == '\\' {
+				foundEdge = true
+				break
+			}
+		}
+		if !foundEdge {
+			t.Fatalf("expected Sobel edge glyphs in EdgeAware ASCII:\n%s", buf.PlainText())
+		}
+	})
+
 	t.Run("braille_atkinson_and_invert", func(t *testing.T) {
 		t.Parallel()
 		bNorm := NewBuffer(20, 8)
@@ -202,6 +261,22 @@ func TestRenderImageHalfBlockASCIIBraille(t *testing.T) {
 		}
 		if bNorm.PlainText() == bInv.PlainText() {
 			t.Error("expected Invert=true to change Braille dither output")
+		}
+	})
+
+	t.Run("quad", func(t *testing.T) {
+		t.Parallel()
+		buf := NewBuffer(20, 8)
+		RenderImageQuad(buf, 0, 0, 20, 8, img, ImageOpts{Dither: DitherJarvis}, Style{Fg: RGB(140, 200, 255)})
+		hasQuad := false
+		for _, c := range buf.Cells {
+			if c.Rune != ' ' && c.Rune != 0 {
+				hasQuad = true
+				break
+			}
+		}
+		if !hasQuad {
+			t.Fatalf("expected non-empty quadrant glyphs in RenderImageQuad")
 		}
 	})
 }
@@ -232,6 +307,15 @@ func BenchmarkDitherBayer8(b *testing.B) {
 	}
 }
 
+func BenchmarkDitherBlueNoise(b *testing.B) {
+	src, dst, pal := makeBenchGradientGrid(80, 48)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		DitherGridInto(dst, src, pal, DitherBlueNoise)
+	}
+}
+
 func BenchmarkDitherAtkinson(b *testing.B) {
 	src, dst, pal := makeBenchGradientGrid(80, 48)
 	b.ReportAllocs()
@@ -250,6 +334,15 @@ func BenchmarkDitherFloydSteinberg(b *testing.B) {
 	}
 }
 
+func BenchmarkDitherJarvisLinear(b *testing.B) {
+	src, dst, pal := makeBenchGradientGrid(80, 48)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		DitherGridIntoLinear(dst, src, pal, DitherJarvis)
+	}
+}
+
 func BenchmarkDitherGradientRect(b *testing.B) {
 	dst := NewBuffer(80, 24)
 	from := RGB(16, 22, 38)
@@ -257,6 +350,6 @@ func BenchmarkDitherGradientRect(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		DitherGradientRect(dst, 0, 0, 80, 24, from, to, false, DitherBayer8, "")
+		DitherGradientRect(dst, 0, 0, 80, 24, from, to, false, DitherBlueNoise, "")
 	}
 }

@@ -122,15 +122,18 @@ func TestArtBoxKindsDithersAndPhaseRules(t *testing.T) {
 		t.Fatal("non-animated ArtBox should render deterministic static frame")
 	}
 
-	kinds := []ArtKind{ArtPlasma, ArtContour, ArtWave, ArtSphere, ArtDitherGradient}
+	kinds := []ArtKind{ArtPlasma, ArtContour, ArtWave, ArtSphere, ArtDitherGradient, ArtTorus, ArtFlowField, ArtDitherCompare}
 	modes := []gfx.DitherMode{
 		gfx.DitherNone,
 		gfx.DitherBayer2,
 		gfx.DitherBayer4,
 		gfx.DitherBayer8,
 		gfx.DitherIGN,
+		gfx.DitherBlueNoise,
 		gfx.DitherFloydSteinberg,
 		gfx.DitherAtkinson,
+		gfx.DitherJarvis,
+		gfx.DitherStucki,
 	}
 
 	for _, kind := range kinds {

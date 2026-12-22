@@ -18,16 +18,17 @@ func TestArtDemoInitialRender(t *testing.T) {
 	h := testkit.New(m, 120, 32, testkit.WithTheme(theme.Midnight()))
 
 	// Header banner + metadata, floating Liquid Glass inspector, and footer bar.
-	h.AssertContains(t, "TUI ART & DITHER GALLERY")
+	h.AssertContains(t, "ART & DITHER STUDIO")
 	h.AssertContains(t, "Liquid Glass")
 	h.AssertContains(t, "Dither Inspector")
 	h.AssertContains(t, "plasma")
-	h.AssertContains(t, "bayer8")
+	h.AssertContains(t, "blue-noise")
 	h.AssertContains(t, "midnight")
+	h.AssertContains(t, "LINEAR")
 
-	// Verify banner block runes were drawn in the top-left header.
+	// Verify 3D shadow banner block runes were drawn in the top-left header.
 	hasBlock := false
-	for y := 0; y < 5; y++ {
+	for y := 0; y < 6; y++ {
 		for x := 0; x < 35; x++ {
 			if h.Buffer().At(x, y).Rune == '█' {
 				hasBlock = true
@@ -36,7 +37,7 @@ func TestArtDemoInitialRender(t *testing.T) {
 		}
 	}
 	if !hasBlock {
-		t.Fatal("expected PULSE block banner glyphs in top-left header")
+		t.Fatal("expected PULSE 3D shadow banner glyphs in top-left header")
 	}
 
 	// Verify floating inspector layer carries MaterialGlass by default.
@@ -60,15 +61,20 @@ func TestArtDemoInitialRender(t *testing.T) {
 	}
 }
 
-func TestArtDemoCycleArtDitherMaterialAndInspector(t *testing.T) {
+func TestArtDemoCycleArtDitherViewFontLinearAndInspector(t *testing.T) {
 	t.Parallel()
 
 	m := NewArtDemoModel()
 	h := testkit.New(m, 120, 32, testkit.WithTheme(theme.Midnight()))
 
-	// Cycle all 5 art modes via 'a'.
+	// Cycle all 10 art modes via 'a'.
 	wantArts := []widget.ArtKind{
+		widget.ArtShapeSilhouette,
+		widget.ArtShapeMetaballs,
+		widget.ArtTorus,
 		widget.ArtSphere,
+		widget.ArtFlowField,
+		widget.ArtDitherCompare,
 		widget.ArtContour,
 		widget.ArtWave,
 		widget.ArtDitherGradient,
@@ -82,15 +88,18 @@ func TestArtDemoCycleArtDitherMaterialAndInspector(t *testing.T) {
 		h.AssertContains(t, want.String())
 	}
 
-	// Cycle all 7 dither modes via 'd' and confirm ImageView stays in sync.
+	// Cycle all 10 dither modes via 'd' and confirm ImageView stays in sync.
 	wantDithers := []gfx.DitherMode{
+		gfx.DitherJarvis,
+		gfx.DitherStucki,
 		gfx.DitherAtkinson,
 		gfx.DitherFloydSteinberg,
+		gfx.DitherBayer8,
 		gfx.DitherBayer4,
 		gfx.DitherBayer2,
 		gfx.DitherIGN,
 		gfx.DitherNone,
-		gfx.DitherBayer8,
+		gfx.DitherBlueNoise,
 	}
 	for _, want := range wantDithers {
 		h.SendKey(term.KeyEvent{Key: term.KeyRune, Rune: 'd'})
@@ -100,7 +109,42 @@ func TestArtDemoCycleArtDitherMaterialAndInspector(t *testing.T) {
 		h.AssertContains(t, want.String())
 	}
 
-	// Cycle Liquid Glass materials via 'g' (glass -> blurred -> clear -> solid -> glass).
+	// Cycle render modes (including Edge-ASCII & pure ASCII) via 'v'.
+	for _, want := range []gfx.ArtRenderMode{
+		gfx.ArtModeEdgeASCII,
+		gfx.ArtModeASCII,
+		gfx.ArtModeHalfBlock,
+		gfx.ArtModeBraille,
+		gfx.ArtModeBlocks,
+		gfx.ArtModeAuto,
+	} {
+		h.SendKey(term.KeyEvent{Key: term.KeyRune, Rune: 'v'})
+		if m.art.RenderMode != want {
+			t.Fatalf("after 'v', RenderMode = %v, want %v", m.art.RenderMode, want)
+		}
+	}
+
+	// Cycle banner font styles via 'f'.
+	for _, want := range []gfx.BannerStyle{
+		gfx.BannerBlock,
+		gfx.BannerHalfBlock,
+		gfx.BannerASCII,
+		gfx.BannerShadow,
+	} {
+		h.SendKey(term.KeyEvent{Key: term.KeyRune, Rune: 'f'})
+		if m.banner.Style != want {
+			t.Fatalf("after 'f', banner.Style = %v, want %v", m.banner.Style, want)
+		}
+	}
+
+	// Toggle linear-light dithering via 'l'.
+	h.SendKey(term.KeyEvent{Key: term.KeyRune, Rune: 'l'})
+	if m.linearDither || m.art.LinearDither || m.imgView.LinearDither {
+		t.Fatal("expected linearDither=false after 'l'")
+	}
+	h.AssertContains(t, "sRGB")
+
+	// Cycle Liquid Glass materials via 'g'.
 	for _, want := range []gfx.Material{gfx.MaterialBlurred, gfx.MaterialClear, gfx.MaterialSolid, gfx.MaterialGlass} {
 		h.SendKey(term.KeyEvent{Key: term.KeyRune, Rune: 'g'})
 		if m.material() != want {

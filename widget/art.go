@@ -8,10 +8,12 @@ import (
 	"github.com/mevarx/Pulse/theme"
 )
 
-// Banner renders big 5-row geometric block typography using Pulse's built-in
-// banner font with an optional horizontal theme gradient.
+// Banner renders big geometric block, 3D shadow, compact half-block, or pure
+// ASCII typography using Pulse's built-in font with an optional horizontal
+// theme gradient.
 type Banner struct {
 	text     string
+	Style    gfx.BannerStyle
 	Gradient bool
 	Bg       theme.Color
 }
@@ -22,6 +24,7 @@ var _ pulse.Component = (*Banner)(nil)
 func NewBanner(text string) *Banner {
 	return &Banner{
 		text:     text,
+		Style:    gfx.BannerBlock,
 		Gradient: true,
 	}
 }
@@ -32,11 +35,27 @@ func (b *Banner) Text() string { return b.text }
 // SetText updates the banner text.
 func (b *Banner) SetText(text string) { b.text = text }
 
-// Width returns the display column width of the banner.
-func (b *Banner) Width() int { return gfx.BannerWidth(b.text) }
+// Width returns the display column width of the banner for its current Style.
+func (b *Banner) Width() int {
+	w, _ := gfx.StyledBannerSize(b.text, b.Style)
+	return w
+}
 
-// Height returns the fixed 5-row height of the block font.
-func (b *Banner) Height() int { return 5 }
+// Height returns the row height of the banner for its current Style.
+func (b *Banner) Height() int {
+	if b.text == "" {
+		switch b.Style {
+		case gfx.BannerShadow, gfx.BannerASCII:
+			return 6
+		case gfx.BannerHalfBlock:
+			return 3
+		default:
+			return 5
+		}
+	}
+	_, h := gfx.StyledBannerSize(b.text, b.Style)
+	return h
+}
 
 // Update implements pulse.Component.
 func (b *Banner) Update(_ pulse.Msg, _ pulse.FrameContext) pulse.Cmd { return nil }
@@ -58,7 +77,7 @@ func (b *Banner) Render(ctx pulse.FrameContext, buf *gfx.Buffer) {
 			ctx.Color(tok.Secondary),
 		}
 	}
-	gfx.RenderBanner(buf, 0, 0, b.text, fg, bg, grad)
+	gfx.RenderStyledBanner(buf, 0, 0, b.text, fg, bg, grad, b.Style)
 }
 
 // ArtKind selects a procedural TUI art renderer for ArtBox.
@@ -70,6 +89,11 @@ const (
 	ArtWave
 	ArtSphere
 	ArtDitherGradient
+	ArtTorus
+	ArtFlowField
+	ArtDitherCompare
+	ArtShapeMetaballs
+	ArtShapeSilhouette
 )
 
 // String returns the canonical lowercase name of ArtKind.
@@ -85,34 +109,49 @@ func (k ArtKind) String() string {
 		return "sphere"
 	case ArtDitherGradient:
 		return "dither-gradient"
+	case ArtTorus:
+		return "torus"
+	case ArtFlowField:
+		return "flow"
+	case ArtDitherCompare:
+		return "compare"
+	case ArtShapeMetaballs:
+		return "metaballs"
+	case ArtShapeSilhouette:
+		return "silhouette"
 	default:
 		return "plasma"
 	}
 }
 
-// ArtBox renders procedural terminal art (plasma, topographic contours,
-// multi-harmonic Braille waves, Lambertian-lit shaded spheres, or dithered
+// ArtBox renders procedural terminal art (plasma, 3D Z-buffered torus,
+// topographic contours, multi-harmonic Braille waves, Fresnel rim-lit spheres,
+// directional vector flow fields, live dither kernel comparisons, or dithered
 // gradients) harmonized with the active Theme and MotionPolicy.
 type ArtBox struct {
-	Kind     ArtKind
-	Dither   gfx.DitherMode
-	Phase    float64
-	Speed    float64
-	Paused   bool
-	Ramp     string
-	Vertical bool
+	Kind         ArtKind
+	Dither       gfx.DitherMode
+	RenderMode   gfx.ArtRenderMode
+	LinearDither bool
+	Phase        float64
+	Speed        float64
+	Paused       bool
+	Ramp         string
+	Vertical     bool
 }
 
 var _ pulse.Component = (*ArtBox)(nil)
 
-// NewArtBox constructs an ArtBox with DitherBayer8, Speed=0.15 rad/tick, and
-// RampBlocks defaults.
+// NewArtBox constructs an ArtBox with DitherBayer8, Speed=0.15 rad/tick,
+// RampBlocks, and LinearDither=true defaults.
 func NewArtBox(kind ArtKind) *ArtBox {
 	return &ArtBox{
-		Kind:   kind,
-		Dither: gfx.DitherBayer8,
-		Speed:  0.15,
-		Ramp:   gfx.RampBlocks,
+		Kind:         kind,
+		Dither:       gfx.DitherBayer8,
+		RenderMode:   gfx.ArtModeAuto,
+		LinearDither: true,
+		Speed:        0.15,
+		Ramp:         gfx.RampBlocks,
 	}
 }
 
@@ -150,14 +189,50 @@ func (a *ArtBox) Render(ctx pulse.FrameContext, buf *gfx.Buffer) {
 			ctx.Color(tok.Accent),
 		}
 		if ctx.Caps.NoColor {
-			ramp := a.Ramp
-			if ramp == "" {
-				ramp = gfx.RampBlocks
-			}
+			ramp := a.effectiveRamp(gfx.RampASCIIDetailed)
 			gfx.DitherGradientRect(buf, 0, 0, buf.Width, buf.Height, gfx.NoColor(), gfx.NoColor(), a.Vertical, a.Dither, ramp)
 			return
 		}
-		gfx.DrawPlasma(buf, 0, 0, buf.Width, buf.Height, phase, stops, a.Dither)
+		gfx.DrawPlasmaMode(buf, 0, 0, buf.Width, buf.Height, phase, stops, a.Dither, a.effectiveMode(gfx.ArtModeHalfBlock), a.LinearDither)
+
+	case ArtTorus:
+		pal := a.themeSpherePalette(ctx)
+		if ctx.Caps.NoColor {
+			mode := a.effectiveMode(gfx.ArtModeEdgeASCII)
+			if mode == gfx.ArtModeHalfBlock {
+				mode = gfx.ArtModeEdgeASCII
+			}
+			gfx.DrawTorus(buf, 0, 0, buf.Width, buf.Height, phase, pal, a.Dither, mode)
+			stripBufferColors(buf)
+			return
+		}
+		gfx.DrawTorus(buf, 0, 0, buf.Width, buf.Height, phase, pal, a.Dither, a.effectiveMode(gfx.ArtModeHalfBlock))
+
+	case ArtFlowField:
+		pal := []gfx.Color{
+			ctx.Color(tok.BgBase),
+			ctx.Color(tok.Primary),
+			ctx.Color(tok.Accent),
+			ctx.Color(tok.Secondary),
+		}
+		if ctx.Caps.NoColor {
+			mode := a.effectiveMode(gfx.ArtModeASCII)
+			if mode == gfx.ArtModeHalfBlock {
+				mode = gfx.ArtModeASCII
+			}
+			gfx.DrawFlowField(buf, 0, 0, buf.Width, buf.Height, phase, pal, mode)
+			stripBufferColors(buf)
+			return
+		}
+		gfx.DrawFlowField(buf, 0, 0, buf.Width, buf.Height, phase, pal, a.effectiveMode(gfx.ArtModeAuto))
+
+	case ArtDitherCompare:
+		pal := a.themeComparePalette(ctx)
+		if ctx.Caps.NoColor {
+			gfx.DitherGradientRect(buf, 0, 0, buf.Width, buf.Height, gfx.NoColor(), gfx.NoColor(), false, a.Dither, a.effectiveRamp(gfx.RampBlocks))
+			return
+		}
+		gfx.DrawDitherCompare(buf, 0, 0, buf.Width, buf.Height, phase, pal, a.LinearDither)
 
 	case ArtContour:
 		st := ctx.Style(tok.Accent, tok.BgBase)
@@ -177,37 +252,130 @@ func (a *ArtBox) Render(ctx pulse.FrameContext, buf *gfx.Buffer) {
 
 	case ArtSphere:
 		if ctx.Caps.NoColor {
-			ramp := a.Ramp
-			if ramp == "" {
-				ramp = gfx.RampBlocks
-			}
-			gfx.DitherGradientRect(buf, 0, 0, buf.Width, buf.Height, gfx.NoColor(), gfx.NoColor(), a.Vertical, a.Dither, ramp)
+			gfx.DrawShadedSphereMode(buf, 0, 0, buf.Width, buf.Height, phase, nil, a.Dither, gfx.ArtModeEdgeASCII, a.LinearDither)
+			stripBufferColors(buf)
 			return
 		}
-		var pal []gfx.Color
-		if ctx.Theme.Light {
-			pal = []gfx.Color{
-				ctx.Color(tok.BgBase),
-				ctx.Color(tok.BgElevated),
-				ctx.Color(tok.Border),
-				ctx.Color(tok.Primary),
-				ctx.Color(tok.FgBase),
-			}
-		} else {
-			pal = []gfx.Color{
-				ctx.Color(tok.BgBase),
-				ctx.Color(tok.BgElevated),
-				ctx.Color(tok.Primary),
-				ctx.Color(tok.Accent),
-				ctx.Color(tok.FgBase),
-			}
-		}
-		gfx.DrawShadedSphere(buf, 0, 0, buf.Width, buf.Height, phase, pal, a.Dither)
+		pal := a.themeSpherePalette(ctx)
+		gfx.DrawShadedSphereMode(buf, 0, 0, buf.Width, buf.Height, phase, pal, a.Dither, a.effectiveMode(gfx.ArtModeHalfBlock), a.LinearDither)
 
 	case ArtDitherGradient:
 		from := ctx.Color(tok.BgBase)
 		to := ctx.Color(tok.Primary)
-		gfx.DitherGradientRect(buf, 0, 0, buf.Width, buf.Height, from, to, a.Vertical, a.Dither, a.Ramp)
+		ramp := a.Ramp
+		switch a.RenderMode {
+		case gfx.ArtModeASCII, gfx.ArtModeEdgeASCII:
+			ramp = gfx.RampASCIIDetailed
+		case gfx.ArtModeBlocks:
+			ramp = gfx.RampBlocks
+		case gfx.ArtModeBraille:
+			ramp = gfx.RampBraille
+		}
+		gfx.DitherGradientRect(buf, 0, 0, buf.Width, buf.Height, from, to, a.Vertical, a.Dither, ramp)
+
+	case ArtShapeMetaballs:
+		opts := gfx.DefaultShapeASCIIOpts()
+		opts.Dither = a.Dither
+		if ctx.Caps.NoColor {
+			opts.ColorMode = gfx.ShapeMono
+			opts.FgColor = gfx.NoColor()
+			opts.BgColor = gfx.NoColor()
+		} else if a.RenderMode == gfx.ArtModeHalfBlock || a.RenderMode == gfx.ArtModeBraille {
+			opts.ColorMode = gfx.ShapeTrueColor
+			opts.BgColor = gfx.RGB(0, 0, 0)
+		} else if a.RenderMode == gfx.ArtModeASCII || a.RenderMode == gfx.ArtModeEdgeASCII {
+			opts.ColorMode = gfx.ShapeMono
+			opts.FgColor = gfx.RGB(245, 247, 250)
+			opts.BgColor = gfx.RGB(0, 0, 0)
+		} else {
+			// Default iconic crisp monochrome white-on-black matching classic shape-ASCII art.
+			opts.ColorMode = gfx.ShapeMono
+			opts.FgColor = gfx.RGB(245, 247, 250)
+			opts.BgColor = gfx.RGB(0, 0, 0)
+		}
+		if ctx.Theme.Light && !ctx.Caps.NoColor && opts.ColorMode == gfx.ShapeMono {
+			opts.FgColor = ctx.Color(tok.FgBase)
+			opts.BgColor = ctx.Color(tok.BgBase)
+		}
+		gfx.DrawMetaballsShapeASCII(buf, 0, 0, buf.Width, buf.Height, phase, opts)
+		if ctx.Caps.NoColor {
+			stripBufferColors(buf)
+		}
+
+	case ArtShapeSilhouette:
+		opts := gfx.DefaultShapeASCIIOpts()
+		opts.Dither = a.Dither
+		if ctx.Caps.NoColor {
+			opts.ColorMode = gfx.ShapeMono
+			opts.FgColor = gfx.NoColor()
+			opts.BgColor = gfx.NoColor()
+		} else if a.RenderMode == gfx.ArtModeHalfBlock || a.RenderMode == gfx.ArtModeBraille {
+			opts.ColorMode = gfx.ShapeTrueColor
+			opts.BgColor = gfx.RGB(0, 0, 0)
+		} else {
+			opts.ColorMode = gfx.ShapeMono
+			opts.FgColor = gfx.RGB(245, 247, 250)
+			opts.BgColor = gfx.RGB(0, 0, 0)
+		}
+		if ctx.Theme.Light && !ctx.Caps.NoColor && opts.ColorMode == gfx.ShapeMono {
+			opts.FgColor = ctx.Color(tok.FgBase)
+			opts.BgColor = ctx.Color(tok.BgBase)
+		}
+		gfx.DrawSilhouetteSceneShapeASCII(buf, 0, 0, buf.Width, buf.Height, phase, opts)
+		if ctx.Caps.NoColor {
+			stripBufferColors(buf)
+		}
+	}
+}
+
+func (a *ArtBox) effectiveMode(fallback gfx.ArtRenderMode) gfx.ArtRenderMode {
+	if a.RenderMode == gfx.ArtModeAuto {
+		return fallback
+	}
+	return a.RenderMode
+}
+
+func (a *ArtBox) effectiveRamp(fallback string) string {
+	if a.Ramp != "" {
+		return a.Ramp
+	}
+	return fallback
+}
+
+func (a *ArtBox) themeSpherePalette(ctx pulse.FrameContext) []gfx.Color {
+	tok := ctx.Theme.Tokens
+	if ctx.Theme.Light {
+		return []gfx.Color{
+			ctx.Color(tok.BgBase),
+			ctx.Color(tok.Secondary),
+			ctx.Color(tok.Primary),
+			ctx.Color(tok.Accent),
+			ctx.Color(tok.FgBase),
+		}
+	}
+	return []gfx.Color{
+		ctx.Color(tok.BgBase),
+		ctx.Color(tok.BgElevated),
+		ctx.Color(tok.Primary),
+		ctx.Color(tok.Accent),
+		ctx.Color(tok.FgBase),
+	}
+}
+
+func (a *ArtBox) themeComparePalette(ctx pulse.FrameContext) []gfx.Color {
+	tok := ctx.Theme.Tokens
+	if ctx.Theme.Light {
+		return []gfx.Color{
+			ctx.Color(tok.BgBase),
+			ctx.Color(tok.Primary),
+			ctx.Color(tok.FgBase),
+		}
+	}
+	return []gfx.Color{
+		ctx.Color(tok.BgBase),
+		ctx.Color(tok.Primary),
+		ctx.Color(tok.Accent),
+		ctx.Color(tok.FgBase),
 	}
 }
 
@@ -236,6 +404,9 @@ const (
 	ImageHalfBlock ImageMode = iota
 	ImageBraille
 	ImageASCII
+	ImageEdgeASCII
+	ImageQuad
+	ImageShapeASCII
 )
 
 // String returns the canonical lowercase name of ImageMode.
@@ -247,6 +418,12 @@ func (m ImageMode) String() string {
 		return "braille"
 	case ImageASCII:
 		return "ascii"
+	case ImageEdgeASCII:
+		return "edge-ascii"
+	case ImageQuad:
+		return "quad"
+	case ImageShapeASCII:
+		return "shape-ascii"
 	default:
 		return "half-block"
 	}
@@ -258,24 +435,35 @@ type imageCacheKey struct {
 	mode            ImageMode
 	dither          gfx.DitherMode
 	useThemePalette bool
+	linearDither    bool
 	ramp            string
 	colorize        bool
+	colorizeBg      bool
 	invert          bool
+	edgeThreshold   float64
+	contrast        float64
+	gamma           float64
 	imgVersion      uint64
 	themeEpoch      uint64
 	noColor         bool
 }
 
 // ImageView renders an image.Image into a terminal buffer via HalfBlock,
-// Braille, or ASCII dithering and caches the rendered buffer across settled
-// frames so repeated paints incur zero re-dithering.
+// Braille, Quad, ASCII, or Sobel Edge-Aware ASCII dithering and caches the
+// rendered buffer across settled frames so repeated paints incur zero
+// re-dithering.
 type ImageView struct {
 	Mode            ImageMode
 	Dither          gfx.DitherMode
 	UseThemePalette bool
+	LinearDither    bool
 	Ramp            string
 	Colorize        bool
+	ColorizeBg      bool
 	Invert          bool
+	EdgeThreshold   float64
+	Contrast        float64
+	Gamma           float64
 
 	img        image.Image
 	imgVersion uint64
@@ -287,13 +475,14 @@ type ImageView struct {
 var _ pulse.Component = (*ImageView)(nil)
 
 // NewImageView constructs an ImageView with ImageHalfBlock, DitherAtkinson,
-// and Colorize=true defaults.
+// Colorize=true, and LinearDither=true defaults.
 func NewImageView(img image.Image) *ImageView {
 	v := &ImageView{
-		Mode:     ImageHalfBlock,
-		Dither:   gfx.DitherAtkinson,
-		Colorize: true,
-		img:      img,
+		Mode:         ImageHalfBlock,
+		Dither:       gfx.DitherAtkinson,
+		Colorize:     true,
+		LinearDither: true,
+		img:          img,
 	}
 	if img != nil {
 		v.imgVersion = 1
@@ -336,9 +525,14 @@ func (v *ImageView) Render(ctx pulse.FrameContext, buf *gfx.Buffer) {
 		mode:            v.Mode,
 		dither:          v.Dither,
 		useThemePalette: v.UseThemePalette,
+		linearDither:    v.LinearDither,
 		ramp:            v.Ramp,
 		colorize:        v.Colorize,
+		colorizeBg:      v.ColorizeBg,
 		invert:          v.Invert,
+		edgeThreshold:   v.EdgeThreshold,
+		contrast:        v.Contrast,
+		gamma:           v.Gamma,
 		imgVersion:      v.imgVersion,
 		themeEpoch:      ctx.ThemeEpoch,
 		noColor:         ctx.Caps.NoColor,
@@ -349,10 +543,15 @@ func (v *ImageView) Render(ctx pulse.FrameContext, buf *gfx.Buffer) {
 		rendered.Clear(ctx.Style(tok.FgBase, tok.BgBase))
 
 		opts := gfx.ImageOpts{
-			Dither:   v.Dither,
-			Ramp:     v.Ramp,
-			Colorize: v.Colorize && !ctx.Caps.NoColor,
-			Invert:   v.Invert,
+			Dither:        v.Dither,
+			Ramp:          v.Ramp,
+			Colorize:      v.Colorize && !ctx.Caps.NoColor,
+			ColorizeBg:    v.ColorizeBg && !ctx.Caps.NoColor,
+			Invert:        v.Invert,
+			EdgeThreshold: v.EdgeThreshold,
+			Contrast:      v.Contrast,
+			Gamma:         v.Gamma,
+			LinearDither:  v.LinearDither,
 		}
 		if v.UseThemePalette && !ctx.Caps.NoColor {
 			opts.Palette = buildThemePalette(ctx)
@@ -361,9 +560,44 @@ func (v *ImageView) Render(ctx pulse.FrameContext, buf *gfx.Buffer) {
 		switch v.Mode {
 		case ImageBraille:
 			gfx.RenderImageBraille(rendered, 0, 0, buf.Width, buf.Height, v.img, opts, ctx.Style(tok.FgBase, tok.BgBase))
+		case ImageQuad:
+			gfx.RenderImageQuad(rendered, 0, 0, buf.Width, buf.Height, v.img, opts, ctx.Style(tok.Primary, tok.BgBase))
 		case ImageASCII:
+			if opts.Ramp == "" {
+				opts.Ramp = gfx.RampASCIIDetailed
+			}
 			gfx.RenderImageASCII(rendered, 0, 0, buf.Width, buf.Height, v.img, opts)
 			applyDefaultBg(rendered, ctx.Color(tok.BgBase))
+		case ImageEdgeASCII:
+			opts.EdgeAware = true
+			if opts.Ramp == "" {
+				opts.Ramp = gfx.RampASCIIDetailed
+			}
+			gfx.RenderImageASCII(rendered, 0, 0, buf.Width, buf.Height, v.img, opts)
+			applyDefaultBg(rendered, ctx.Color(tok.BgBase))
+		case ImageShapeASCII:
+			sopts := gfx.DefaultShapeASCIIOpts()
+			sopts.Dither = v.Dither
+			sopts.Invert = v.Invert
+			if v.Gamma > 0 {
+				sopts.Gamma = v.Gamma
+			}
+			if ctx.Caps.NoColor || !v.Colorize {
+				sopts.ColorMode = gfx.ShapeMono
+				sopts.FgColor = gfx.RGB(245, 247, 250)
+				sopts.BgColor = gfx.RGB(0, 0, 0)
+			} else {
+				sopts.ColorMode = gfx.ShapeTrueColor
+				sopts.BgColor = gfx.RGB(0, 0, 0)
+			}
+			if ctx.Theme.Light && !ctx.Caps.NoColor && sopts.ColorMode == gfx.ShapeMono {
+				sopts.FgColor = ctx.Color(tok.FgBase)
+				sopts.BgColor = ctx.Color(tok.BgBase)
+			}
+			gfx.RenderImageShapeASCII(rendered, 0, 0, buf.Width, buf.Height, v.img, sopts)
+			if ctx.Caps.NoColor {
+				stripBufferColors(rendered)
+			}
 		default:
 			if ctx.Caps.NoColor {
 				gfx.RenderImageASCII(rendered, 0, 0, buf.Width, buf.Height, v.img, gfx.ImageOpts{
@@ -389,20 +623,21 @@ func (v *ImageView) Render(ctx pulse.FrameContext, buf *gfx.Buffer) {
 
 func buildThemePalette(ctx pulse.FrameContext) []gfx.Color {
 	tok := ctx.Theme.Tokens
+	bg := ctx.Color(tok.BgBase)
+	pri := ctx.Color(tok.Primary)
+	acc := ctx.Color(tok.Accent)
+	sec := ctx.Color(tok.Secondary)
+	fg := ctx.Color(tok.FgBase)
 	return []gfx.Color{
-		ctx.Color(tok.BgBase),
-		ctx.Color(tok.BgSubtle),
+		bg,
 		ctx.Color(tok.BgElevated),
 		ctx.Color(tok.BgSurface),
-		ctx.Color(tok.FgMuted),
+		gfx.LerpLAB(bg, pri, 0.45),
+		pri,
+		sec,
+		acc,
+		gfx.LerpLAB(acc, fg, 0.45),
 		ctx.Color(tok.FgSubtle),
-		ctx.Color(tok.FgBase),
-		ctx.Color(tok.Primary),
-		ctx.Color(tok.Secondary),
-		ctx.Color(tok.Accent),
-		ctx.Color(tok.Info),
-		ctx.Color(tok.Success),
-		ctx.Color(tok.Warning),
-		ctx.Color(tok.Error),
+		fg,
 	}
 }
