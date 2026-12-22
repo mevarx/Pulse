@@ -10,46 +10,25 @@ It ships with a zero-allocation 2D cell buffer and minimal ANSI diff renderer, a
 
 ## Showcase
 
-All visuals below are rendered directly from live `120×32` `gfx.Buffer` captures of [`examples/demo`](examples/demo) via `testkit.Harness`:
+All visuals are rendered directly from live `120×32` `gfx.Buffer` captures via `testkit.Harness`. For the full gallery of themes, alternate render modes, and Bubble Tea-inspired examples, see **[`examples/README.md`](examples/README.md)**.
 
-### Interactive Walkthrough — Liquid Glass Materials, Themes & Live Streaming
-*Cycling `Midnight` (`MaterialGlass` → `MaterialBlurred` → `MaterialClear` → `MaterialSolid`), `OLEDMono` `PriorityPreempt` `ApprovalModal`, `Dawn` light-theme glass, 20 fps shimmer streaming, and `HitMap` click-to-focus multiline `TextArea`.*
-
+### Interactive Walkthrough — Liquid Glass, Themes & Streaming ([`examples/demo`](examples/demo))
 ![Pulse interactive demo showcase](assets/demo-showcase.gif)
 
-### Midnight — `MaterialGlass` Command Palette
-*Frosted Liquid Glass surface (`ApplyGlassRect`), directional TL/BR corner-light border (`DrawGlassBorder`), 2-col/1-row multiplicative drop shadow (`ApplyShadow`), and live `FilterList` over a cached transcript, `Markdown` code card, `DiffView`, `Tree` sidebar, and `TextArea` composer.*
+### Live System Monitor ([`examples/sysmon`](examples/sysmon)) & Concurrent Build Pipeline ([`examples/packager`](examples/packager))
+![Pulse sysmon — Live CPU cores, Braille sparklines, and sortable process table](assets/demo-sysmon.png)
 
-![Pulse demo — Midnight theme with MaterialGlass Command Palette](assets/demo-midnight-glass.png)
+![Pulse packager — 5x concurrent build pipeline with KPI cards and Braille throughput](assets/demo-packager.png)
 
-### OLEDMono — `PriorityPreempt` Approval Modal + `InputGrace`
-*High-stakes `ApprovalModal` (`PriorityPreempt`) with integrated 425 ms / 1500 ms `InputGrace`, Liquid Glass translucency over active streaming output, WCAG contrast-checked `Toast`, and 20 fps scramble/shimmer `StatusBar`.*
+### PS1 DOOM Fire — `2×3` Sextants & Liquid Glass HUD ([`examples/doomfire`](examples/doomfire))
+![Pulse doomfire — 2x3 Sextant PS1 fire with frosted Liquid Glass HUD](assets/demo-doomfire.png)
 
-![Pulse demo — OLEDMono theme with PriorityPreempt ApprovalModal and InputGrace](assets/demo-oled-approval.png)
-
-### Dawn — Light-Theme Liquid Glass, `Markdown`, `Tree` & `TextArea`
-*Tuned light-surface `MaterialGlass` optics (airy translucent frost veil, softer drop shadow, subtle slate hairline + bright TL specular glint) over syntax-highlighted `Markdown`, two-band `DiffView`, collapsible workspace `Tree`, and multiline `TextArea`.*
-
-![Pulse demo — Dawn light theme with airy MaterialGlass modal, Markdown, Tree, and TextArea](assets/demo-dawn-light.png)
-
-### `4×8` Shape-Matching ASCII & Animations — Backlit Silhouette & Metaballs
-*High-detail shape-matched ASCII rendered via [`gfx/ascii_shape.go`](gfx/ascii_shape.go) using `4×8` supersampling, clean `ShapeCharsetPro`, and calibrated 6D internal + external sampling-circle vectors weighted by density and directional edge gradients, plus pure-stdlib animated GIF & procedural playback via [`widget.ASCIIPlayer`](widget/ascii_player.go).*
-
-![Pulse artdemo — 4x8 shape-matching ASCII backlit night landscape with stars, moon, pines, and lake ripples](assets/demo-shape-ascii-silhouette.png)
-
-![Pulse artdemo — 4x8 shape-matching ASCII animated liquid metaballs](assets/demo-shape-ascii-metaballs.png)
-
-### 3D Z-Buffered Torus — `2×4` Dual-Color Braille HD & `4×8` Shape-Matching ASCII
-*Front-facing Blinn-Phong + Fresnel rim-lit 3D torus (`DrawTorus`) in `2W×4H` dual-color Braille HD with animated Blue Noise micro-dot dithering, and in `4×8` supersampled `ShapeCharsetPro` chiaroscuro ASCII.*
-
+### `2×4` Dual-Color Braille HD Torus & `4×8` Shape-Matching ASCII ([`examples/artdemo`](examples/artdemo))
 ![Pulse artdemo — 3D Z-buffered torus in 2x4 dual-color Braille HD with Blue Noise dithering](assets/demo-torus-braille.png)
 
-![Pulse artdemo — 3D Z-buffered torus in 4x8 shape-matching ASCII](assets/demo-torus-ascii.png)
+![Pulse artdemo — 4x8 shape-matching ASCII backlit night landscape](assets/demo-shape-ascii-silhouette.png)
 
-### Animated 8-Kernel `2×4` Braille Linear-Light Dither Comparison
-*Side-by-side animated `2W×4H` dual-color Braille comparison (`DrawDitherCompare`) of `NONE`, `BAYER 8×8`, `BLUE NOISE 16`, `IGN`, `FLOYD-STEINBERG`, `JARVIS (JJN)`, `STUCKI`, and `ATKINSON` with golden-ratio temporal dithering.*
-
-![Pulse artdemo — Live 8-kernel animated 2x4 Braille linear-light dither comparison strip](assets/demo-dither-compare.png)
+> More screenshots — including `Midnight` / `OLEDMono` / `Dawn` glass modals, `4×8` ASCII torus, metaballs, and the 8-kernel animated Braille dither comparison — live in **[`examples/README.md`](examples/README.md)**.
 
 ---
 
@@ -85,9 +64,12 @@ github.com/mevarx/Pulse (root go.mod: stdlib + x/sys + x/term ONLY)
 ├── theme/           Immutable Theme & 28 semantic Tokens, WCAG BadgeInk, JSON overrides, Registry (midnight/oled-mono/dawn)
 ├── widget/          Text, Spinner, StatusBar, Toast, TextInput, TextArea, FilterList, Table, Tree, Markdown, Viewport, Modal, ApprovalModal, DiffView, Banner, ArtBox, ImageView, Sparkline
 ├── testkit/         Headless virtual-terminal Harness with fake clock & assertions
-├── examples/demo/   Runnable Perrin-inspired agent harness demo + headless test suite
-├── examples/artdemo/ Interactive TUI Art, Sub-Cell Canvas & Dithering gallery + headless tests
-└── backend/uv/      [Optional isolated sub-module] Ultraviolet backend implementing term.Backend
+├── examples/demo/     Runnable Perrin-inspired agent harness demo + headless test suite
+├── examples/sysmon/   Live btop-style system monitor with Braille sparklines & glass inspector
+├── examples/packager/ 5× concurrent build & package pipeline with KPI cards & event log
+├── examples/doomfire/ PS1 DOOM Fire (2×3 sextant, 2×4 Braille HD, 4×8 shape ASCII) + glass HUD
+├── examples/artdemo/  Interactive TUI Art, Sub-Cell Canvas & Dithering gallery + headless tests
+└── backend/uv/        [Optional isolated sub-module] Ultraviolet backend implementing term.Backend
 ```
 
 All non-TTY packages (`gfx`, `clock`, `cache`, `layout`, `theme`, root `pulse`, `widget`, `testkit`) use **pure Go stdlib** with **zero external dependencies** and **zero package-level mutable globals** (every test runs with `t.Parallel()`).
@@ -183,16 +165,14 @@ func main() {
 ### Run the Interactive Demos
 
 ```bash
-# Perrin-inspired agent harness demo
-go run ./examples/demo
-
-# TUI Art, Sub-Cell Canvas & Dithering gallery
-go run ./examples/artdemo
+go run ./examples/demo      # Perrin-inspired agent harness + Liquid Glass modals
+go run ./examples/sysmon    # Live CPU/RAM/Net/Disk monitor + sortable process table
+go run ./examples/packager  # 5× concurrent build pipeline + Braille throughput chart
+go run ./examples/doomfire  # 2×3 sextant / 2×4 Braille HD / 4×8 ASCII DOOM Fire
+go run ./examples/artdemo   # TUI Art, Sub-Cell Canvas, Shape ASCII & Dither studio
 ```
 
-In `examples/demo`, press `Ctrl+P` for the frosted Command Palette, `Ctrl+A` for the `PriorityPreempt` Approval Modal, `Ctrl+G` to cycle surface materials live (`glass` → `blurred` → `clear` → `solid`), `Ctrl+T` to cycle themes (`midnight` → `oled-mono` → `dawn`), `Ctrl+Y` to copy a session summary via OSC 52, `Ctrl+S` to simulate 20 fps token streaming, `Ctrl+B` / `Space` for sidebar and collapsible group toggles, and `Tab` or click any pane (`HitMap`) to focus the multiline `TextArea` composer or workspace `Tree`.
-
-In `examples/artdemo`, press `a`/`Tab` to cycle procedural art (`plasma`, `sphere`, `contour`, `wave`, `dither-gradient`), `d` to cycle dithering kernels (`bayer8`, `atkinson`, `floyd-steinberg`, `bayer4`, `bayer2`, `ign`, `none`), `i` to toggle the floating Liquid Glass inspector, `g` to cycle surface materials, `m` to switch the `ImageView` preview (`half-block`/`braille`/`ascii`), `b` to switch `Sparkline` between Braille and block bars, `t` to cycle themes, and `Space` to pause (0 idle ticks).
+See **[`examples/README.md`](examples/README.md)** for full screenshots, Bubble Tea inspirations, and per-example keybindings.
 
 ### Contributing
 
