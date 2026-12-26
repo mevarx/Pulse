@@ -39,6 +39,68 @@ func (r Rect) Contains(x, y int) bool {
 	return x >= r.X && x < r.X+r.W && y >= r.Y && y < r.Y+r.H
 }
 
+// Anchor identifies where a fixed-size rectangle sits inside a container
+// rectangle.
+type Anchor uint8
+
+const (
+	AnchorTopLeft Anchor = iota
+	AnchorTop
+	AnchorTopRight
+	AnchorLeft
+	AnchorCenter
+	AnchorRight
+	AnchorBottomLeft
+	AnchorBottom
+	AnchorBottomRight
+)
+
+// Center returns a w×h rectangle centered inside r, clamped so it never
+// escapes r. When a dimension cannot be split evenly, the extra cell biases
+// toward the top/left. Oversized requests shrink to r's size.
+func (r Rect) Center(w, h int) Rect {
+	return r.Place(w, h, AnchorCenter)
+}
+
+// Place returns a w×h rectangle positioned inside r according to anchor,
+// clamped so it never escapes r. Oversized requests shrink to r's size, and
+// negative sizes clamp to zero.
+func (r Rect) Place(w, h int, anchor Anchor) Rect {
+	if r.Empty() {
+		return Rect{X: r.X, Y: r.Y}
+	}
+	if w < 0 {
+		w = 0
+	}
+	if h < 0 {
+		h = 0
+	}
+	if w > r.W {
+		w = r.W
+	}
+	if h > r.H {
+		h = r.H
+	}
+	var dx, dy int
+	switch anchor {
+	case AnchorTopLeft, AnchorLeft, AnchorBottomLeft:
+		dx = 0
+	case AnchorTopRight, AnchorRight, AnchorBottomRight:
+		dx = r.W - w
+	default:
+		dx = (r.W - w) / 2
+	}
+	switch anchor {
+	case AnchorTopLeft, AnchorTop, AnchorTopRight:
+		dy = 0
+	case AnchorBottomLeft, AnchorBottom, AnchorBottomRight:
+		dy = r.H - h
+	default:
+		dy = (r.H - h) / 2
+	}
+	return Rect{X: r.X + dx, Y: r.Y + dy, W: w, H: h}
+}
+
 // Breakpoint defines the minimum terminal dimensions required for a wide
 // (non-compact) layout.
 type Breakpoint struct {
@@ -210,6 +272,22 @@ func SplitCol(area Rect, gap int, specs ...Spec) []Rect {
 		}
 		out[i] = Rect{X: area.X, Y: y, W: area.W, H: h}
 		y += h + gap
+	}
+	return out
+}
+
+// Grid divides area into len(rows) rows and len(cols) columns using exact
+// integer constraints, with colGap cells between adjacent columns and rowGap
+// rows between adjacent rows. The result is indexed [row][col]. It returns
+// nil when either rows or cols is empty.
+func Grid(area Rect, colGap, rowGap int, rows, cols []Spec) [][]Rect {
+	if len(rows) == 0 || len(cols) == 0 {
+		return nil
+	}
+	rowRects := SplitCol(area, rowGap, rows...)
+	out := make([][]Rect, len(rowRects))
+	for i, rr := range rowRects {
+		out[i] = SplitRow(rr, colGap, cols...)
 	}
 	return out
 }

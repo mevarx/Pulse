@@ -250,6 +250,94 @@ func TestSplitCol(t *testing.T) {
 	}
 }
 
+func TestRectCenterAndPlaceAnchors(t *testing.T) {
+	t.Parallel()
+
+	area := Rect{X: 10, Y: 5, W: 21, H: 11}
+	cases := []struct {
+		name   string
+		anchor Anchor
+		want   Rect
+	}{
+		{"top-left", AnchorTopLeft, Rect{X: 10, Y: 5, W: 6, H: 4}},
+		{"top", AnchorTop, Rect{X: 17, Y: 5, W: 6, H: 4}},
+		{"top-right", AnchorTopRight, Rect{X: 25, Y: 5, W: 6, H: 4}},
+		{"left", AnchorLeft, Rect{X: 10, Y: 8, W: 6, H: 4}},
+		{"center", AnchorCenter, Rect{X: 17, Y: 8, W: 6, H: 4}},
+		{"right", AnchorRight, Rect{X: 25, Y: 8, W: 6, H: 4}},
+		{"bottom-left", AnchorBottomLeft, Rect{X: 10, Y: 12, W: 6, H: 4}},
+		{"bottom", AnchorBottom, Rect{X: 17, Y: 12, W: 6, H: 4}},
+		{"bottom-right", AnchorBottomRight, Rect{X: 25, Y: 12, W: 6, H: 4}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := area.Place(6, 4, tc.anchor)
+			if got != tc.want {
+				t.Fatalf("Place(%s) = %+v, want %+v", tc.name, got, tc.want)
+			}
+			if !area.Contains(got.X, got.Y) || !area.Contains(got.X+got.W-1, got.Y+got.H-1) {
+				t.Fatalf("placed rect %+v escapes area %+v", got, area)
+			}
+		})
+	}
+
+	if got := area.Center(6, 4); got != (Rect{X: 17, Y: 8, W: 6, H: 4}) {
+		t.Fatalf("Center = %+v, want {17 8 6 4}", got)
+	}
+	oversized := Rect{X: 3, Y: 4, W: 10, H: 6}.Center(30, 20)
+	if oversized != (Rect{X: 3, Y: 4, W: 10, H: 6}) {
+		t.Fatalf("oversized Center = %+v, want clamped to container", oversized)
+	}
+	clamped := Rect{X: 3, Y: 4, W: 10, H: 6}.Center(12, -4)
+	if clamped != (Rect{X: 3, Y: 7, W: 10, H: 0}) {
+		t.Fatalf("Center with negative height = %+v", clamped)
+	}
+	if got := (Rect{X: 7, Y: 9, W: 0, H: 5}).Center(3, 3); got != (Rect{X: 7, Y: 9}) {
+		t.Fatalf("empty container Center = %+v, want origin-only rect", got)
+	}
+}
+
+func TestGridTrackPlacement(t *testing.T) {
+	t.Parallel()
+
+	area := Rect{X: 1, Y: 2, W: 41, H: 21}
+	grid := Grid(area, 1, 1,
+		[]Spec{Fixed(3), Flex(1)},
+		[]Spec{Fixed(10), Flex(1), Flex(2)},
+	)
+	if len(grid) != 2 || len(grid[0]) != 3 || len(grid[1]) != 3 {
+		t.Fatalf("Grid shape = %dx%d, want 2x3", len(grid), len(grid[0]))
+	}
+	wantCols := []int{10, 10, 19}
+	for r := range grid {
+		rowArea := Rect{X: area.X, Y: grid[r][0].Y, W: area.W, H: grid[r][0].H}
+		assertRowRects(t, rowArea, 1, grid[r], wantCols)
+	}
+
+	if grid[0][0].Y != 2 || grid[0][0].H != 3 {
+		t.Fatalf("row 0 = %+v, want Y=2 H=3", grid[0][0])
+	}
+	if grid[1][0].Y != 6 || grid[1][0].H != 17 {
+		t.Fatalf("row 1 = %+v, want Y=6 H=17", grid[1][0])
+	}
+	for r := range grid {
+		for c := range grid[r] {
+			cell := grid[r][c]
+			if !area.Contains(cell.X, cell.Y) || !area.Contains(cell.X+cell.W-1, cell.Y+cell.H-1) {
+				t.Fatalf("grid[%d][%d] = %+v escapes area %+v", r, c, cell, area)
+			}
+		}
+	}
+
+	if got := Grid(area, 0, 0, nil, []Spec{Flex(1)}); got != nil {
+		t.Fatalf("Grid with no rows = %v, want nil", got)
+	}
+	if got := Grid(area, 0, 0, []Spec{Flex(1)}, nil); got != nil {
+		t.Fatalf("Grid with no cols = %v, want nil", got)
+	}
+}
+
 func assertRowRects(t *testing.T, area Rect, gap int, rects []Rect, wantW []int) {
 	t.Helper()
 	if len(rects) != len(wantW) {

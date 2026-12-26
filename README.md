@@ -40,9 +40,13 @@ Pure-stdlib replacements with themed keycaps, 8-level sub-cell bars, Fluent easi
 | :---: | :---: |
 | ![Stopwatch and Timer](assets/widget-clocks.gif) | ![Paginator](assets/widget-paginator.gif) |
 
-| `HelpBar` (Compact Keycaps + Liquid Glass Cheat-Sheet) |
+| `HelpBar` (Compact Keycaps + Liquid Glass Cheat-Sheet) | `Tabs` (Animated Indicator + Badges) |
+| :---: | :---: |
+| ![HelpBar](assets/widget-help.gif) | ![Tabs](assets/widget-tabs.gif) |
+
+| `CommandPalette` (Fuzzy Search + Key Hints + Liquid Glass) |
 | :---: |
-| ![HelpBar](assets/widget-help.gif) |
+| ![CommandPalette](assets/widget-palette.gif) |
 
 ### Sub-Cell Art & Dithering — [`examples/artdemo`](examples/artdemo)
 
@@ -60,10 +64,10 @@ Pure-stdlib replacements with themed keycaps, 8-level sub-cell bars, Fluent easi
 
 - **Rendering (`gfx`)**: Flat 2D cell buffer with wide CJK/emoji repair, `SubView` clipping, CIELAB perceptual gradients, Liquid Glass materiality (`Solid`/`Clear`/`Blurred`/`Glass`), and `0 B/op` ANSI diffing (`\x1b[?2026h`…`\x1b[?2026l`).
 - **Art & Dithering (`gfx`)**: `HalfBlock` (`W×2H`), `Sextant` (`2W×3H`), `Braille` (`2W×4H`), `Quad` (`2W×2H`), `4×8` shape-matching ASCII, 13 dithering kernels (`Bayer2`/`4`/`8`, `BlueNoise`, `Halftone`, `Lines`, `Crosshatch`, `IGN`, `Floyd-Steinberg`, `Atkinson`, `Jarvis`, `Stucki`, `None`), and interactive Perlin FBM `DrawDitherWave`.
-- **Widgets (`widget`)**: `ProgressBar`, `FilePicker`, `Stopwatch`, `Timer`, `Paginator`, `HelpBar`, `Text`, `Spinner`, `StatusBar`, `Toast`, `TextInput`, `TextArea`, `FilterList`, `Table`, `Tree`, `Markdown`, `Viewport`, `Modal`, `ApprovalModal`, `DiffView`, `Banner`, `ArtBox`, `ImageView`, `Sparkline`.
+- **Widgets (`widget`)**: `ProgressBar`, `FilePicker`, `Stopwatch`, `Timer`, `Paginator`, `HelpBar`, `Tabs` (animated sliding indicator, badges, overflow scrolling), fuzzy `CommandPalette` (Liquid Glass `Layer`), `Text`, `Spinner`, `StatusBar`, `Toast`, `TextInput`, `TextArea`, `FilterList`, `Table`, `Tree`, `Markdown`, `Viewport`, `Modal`, `ApprovalModal`, `DiffView`, `Banner`, `ArtBox`, `ImageView`, `Sparkline`.
 - **Runtime & Safety (`pulse`, `clock`, `cache`, `layout`, `theme`, `term`)**:
   - `OverlayStack` (`PriorityPreempt`), `InputGrace` accidental-input guard, 5-tier `FocusRouter`, Z-ordered `HitMap`.
-  - Zero-idle-tick 20 fps clock, Fluent cubic-bezier easing (`FluentOut`/`FluentInOut`/`FluentSnap`), value-keyed `BlockCache`, exact integer `SplitRow`/`SplitCol`.
+  - Zero-idle-tick 20 fps clock, Fluent cubic-bezier easing (`FluentOut`/`FluentInOut`/`FluentSnap`), value-keyed `BlockCache`, exact integer `SplitRow`/`SplitCol`, 2D `Grid`, and `Rect.Center`/`Place` with 9-way `Anchor`.
   - Immutable non-global themes (`midnight` obsidian black default, `oled-mono`, `dawn`) with WCAG `BadgeInk` checks and JSON overrides.
   - Clean-room Unix/Windows `TTYBackend` (Kitty keyboard, SGR mouse, bracketed paste, OSC 52 clipboard) plus optional isolated [`backend/uv`](backend/uv) Ultraviolet sub-module.
 - **Testing (`testkit`)**: Synchronous virtual-terminal `Harness` with controllable fake clock and zero-idle-tick assertions.
@@ -79,9 +83,9 @@ github.com/mevarx/Pulse          (root go.mod: stdlib + x/sys + x/term)
 ├── gfx/                         Buffer, SubView, Width, Style/CIELAB, Glass, Canvases, Dither, Perlin Wave, Diff, Compositor
 ├── clock/                       20 fps Controller, Fluent cubic-bezier easing, Shimmer/Scramble/Reveal
 ├── cache/                       Generic BlockCache[K, V], Coalescer
-├── layout/                      Rect, Breakpoint/EpochTracker, SplitRow/SplitCol
+├── layout/                      Rect (Center/Place anchors), Breakpoint/EpochTracker, SplitRow/SplitCol, Grid
 ├── theme/                       Theme, 28 semantic Tokens, WCAG BadgeInk, JSON overrides, Registry
-├── widget/                      24 composable UI components (zero globals)
+├── widget/                      26 composable UI components (zero globals)
 ├── testkit/                     Headless virtual-terminal Harness
 ├── examples/                    demo, widgets, sysmon, packager, doomfire, artdemo
 └── backend/uv/                  Optional isolated Ultraviolet sub-module
@@ -162,7 +166,7 @@ func main() {
 
 ```bash
 go run ./examples/demo      # Agent harness + Liquid Glass modals
-go run ./examples/widgets   # Progress, FilePicker, Clocks, Paginator, HelpBar
+go run ./examples/widgets   # Progress, FilePicker, Clocks, Paginator, HelpBar, Tabs, CommandPalette
 go run ./examples/sysmon    # Live telemetry + sortable process table
 go run ./examples/packager  # Concurrent build pipeline
 go run ./examples/doomfire  # PS1 DOOM Fire (Sextant / Braille HD / ASCII)

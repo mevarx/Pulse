@@ -69,11 +69,15 @@ See **[`widgets/README.md`](widgets/README.md)** for full details on each compon
 | :---: | :---: |
 | ![Stopwatch and Timer](../assets/widget-clocks.gif) | ![Paginator](../assets/widget-paginator.gif) |
 
-| `HelpBar` (Compact Keycaps + Liquid Glass Cheat-Sheet) |
-| :---: |
-| ![HelpBar](../assets/widget-help.gif) |
+| `HelpBar` (Compact Keycaps + Liquid Glass Cheat-Sheet) | `Tabs` (Animated Indicator + Badges) |
+| :---: | :---: |
+| ![HelpBar](../assets/widget-help.gif) | ![Tabs](../assets/widget-tabs.gif) |
 
-**Keys**: `1–4`/`Tab` switch tabs · `+/-` step progress · `/` filter files · `.` toggle hidden · `s`/`l` stopwatch run/lap · `d`/`r` timer run/reset · `h`/`l`/`p` paginate & style · `?` Glass help sheet · `t` theme · `q` quit.
+| `CommandPalette` (Fuzzy Search + Key Hints + Liquid Glass) |
+| :---: |
+| ![CommandPalette](../assets/widget-palette.gif) |
+
+**Keys**: `1–4`/`Tab` switch tabs · `Ctrl+P` fuzzy command palette · `+/-` step progress · `/` filter files · `.` toggle hidden · `s`/`l` stopwatch run/lap · `d`/`r` timer run/reset · `h`/`l`/`p` paginate & style · `?` Glass help sheet · `t` theme · `q` quit.
 
 ---
 

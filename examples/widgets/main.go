@@ -25,7 +25,6 @@ const (
 	tabPages
 )
 
-var tabNames = [4]string{"1 Progress", "2 Files", "3 Timers", "4 Pages"}
 var themeOrder = []string{"midnight", "oled-mono", "dawn"}
 
 var catalogItems = []struct{ name, desc string }{
@@ -43,9 +42,15 @@ var catalogItems = []struct{ name, desc string }{
 	{"DiffView", "Two-band unified diff preview with crisp semantic tint"},
 	{"Modal", "Liquid Glass floating surface with directional corner light"},
 	{"Sparkline", "Dual-row Braille or block bar telemetry chart"},
+	{"Tabs", "Animated tab bar with badges, overflow scrolling & disabled tabs"},
+	{"CommandPalette", "Fuzzy command launcher with key hints & Liquid Glass layer"},
 }
 
 type timeoutMsg struct{}
+
+type paletteTabMsg struct{ tab tabKind }
+
+type paletteActionMsg struct{ action string }
 
 // WidgetsModel demonstrates Pulse's Bubbles-replacing everyday UI kit built
 // with zero external deps, zero globals, crisp themes, and zero idle ticks.
@@ -56,6 +61,10 @@ type WidgetsModel struct {
 
 	keyMap *pulse.KeyMap
 	help   *widget.HelpBar
+	tabs   *widget.Tabs
+
+	palette     *widget.CommandPalette
+	paletteOpen bool
 
 	bars [4]*widget.ProgressBar
 
@@ -111,6 +120,7 @@ func NewWidgetsModel(dir string) *WidgetsModel {
 
 	km := pulse.NewKeyMap(
 		pulse.Binding{Context: "global", Keys: []string{"tab"}, Action: "next-tab", Help: "Tab"},
+		pulse.Binding{Context: "global", Keys: []string{"ctrl+p"}, Action: "palette", Help: "Palette"},
 		pulse.Binding{Context: "global", Keys: []string{"?"}, Action: "help", Help: "Help"},
 		pulse.Binding{Context: "global", Keys: []string{"t"}, Action: "theme", Help: "Theme"},
 		pulse.Binding{Context: "global", Keys: []string{"q"}, Action: "quit", Help: "Quit"},
@@ -123,6 +133,7 @@ func NewWidgetsModel(dir string) *WidgetsModel {
 			Title: "Navigation",
 			Items: []widget.HelpItem{
 				{Key: "1-4 / tab", Desc: "Switch workbench tab"},
+				{Key: "Ctrl+P", Desc: "Open fuzzy command palette"},
 				{Key: "?", Desc: "Toggle Glass help sheet"},
 				{Key: "t", Desc: "Cycle theme"},
 				{Key: "q", Desc: "Quit"},
@@ -148,10 +159,31 @@ func NewWidgetsModel(dir string) *WidgetsModel {
 		},
 	}
 
+	tabs := widget.NewTabs("Progress", "Files", "Timers", "Pages")
+	palette := widget.NewCommandPalette(
+		widget.PaletteCommand{ID: "tab-progress", Title: "Go to Progress", Description: "Sub-cell progress bars", Category: "Navigate", KeyHint: "1", Keywords: []string{"tab", "bars"},
+			Run: func() pulse.Cmd { return func() pulse.Msg { return paletteTabMsg{tabProgress} } }},
+		widget.PaletteCommand{ID: "tab-files", Title: "Go to Files", Description: "Browse and filter the filesystem", Category: "Navigate", KeyHint: "2", Keywords: []string{"tab", "picker"},
+			Run: func() pulse.Cmd { return func() pulse.Msg { return paletteTabMsg{tabFiles} } }},
+		widget.PaletteCommand{ID: "tab-clocks", Title: "Go to Timers", Description: "Stopwatch and countdown timer", Category: "Navigate", KeyHint: "3", Keywords: []string{"tab", "clock", "stopwatch"},
+			Run: func() pulse.Cmd { return func() pulse.Msg { return paletteTabMsg{tabClocks} } }},
+		widget.PaletteCommand{ID: "tab-pages", Title: "Go to Pages", Description: "Paginator and widget catalog", Category: "Navigate", KeyHint: "4", Keywords: []string{"tab", "catalog"},
+			Run: func() pulse.Cmd { return func() pulse.Msg { return paletteTabMsg{tabPages} } }},
+		widget.PaletteCommand{ID: "theme", Title: "Cycle Theme", Description: "midnight → oled-mono → dawn", Category: "Actions", KeyHint: "t", Keywords: []string{"color", "appearance"},
+			Run: func() pulse.Cmd { return func() pulse.Msg { return paletteActionMsg{"theme"} } }},
+		widget.PaletteCommand{ID: "help", Title: "Toggle Help", Description: "Liquid Glass shortcut cheat-sheet", Category: "Actions", KeyHint: "?", Keywords: []string{"keys", "shortcuts"},
+			Run: func() pulse.Cmd { return func() pulse.Msg { return paletteActionMsg{"help"} } }},
+		widget.PaletteCommand{ID: "quit", Title: "Quit Workbench", Description: "Exit cleanly", Category: "Actions", KeyHint: "q", Keywords: []string{"exit", "close"},
+			Run: func() pulse.Cmd { return func() pulse.Msg { return paletteActionMsg{"quit"} } }},
+	)
+	palette.Input.Placeholder = "Search tabs, themes, actions..."
+
 	m := &WidgetsModel{
 		registry:  theme.NewRegistry(),
 		keyMap:    km,
 		help:      hb,
+		tabs:      tabs,
+		palette:   palette,
 		bars:      [4]*widget.ProgressBar{b0, b1, b2, b3},
 		picker:    fp,
 		stopwatch: widget.NewStopwatch("Session"),
@@ -159,11 +191,24 @@ func NewWidgetsModel(dir string) *WidgetsModel {
 		paginator: pg,
 		toast:     widget.NewToast(),
 	}
+	tabs.OnChange = func(i int) pulse.Cmd {
+		m.tab = tabKind(i)
+		return nil
+	}
+	palette.OnClose = func() pulse.Cmd {
+		m.paletteOpen = false
+		return nil
+	}
 	fp.OnSelect = func(path string, _ widget.FileEntry) pulse.Cmd {
 		m.toast.Show(widget.ToastOK, "Selected "+filepath.Base(path), time.Time{}, 2*time.Second)
 		return nil
 	}
 	return m
+}
+
+func (m *WidgetsModel) openPalette() {
+	m.paletteOpen = true
+	m.palette.Reset()
 }
 
 func (m *WidgetsModel) Init() pulse.Cmd { return nil }
@@ -176,8 +221,27 @@ func (m *WidgetsModel) Update(msg pulse.Msg, ctx pulse.FrameContext) (pulse.Mode
 			b.Update(ev, ctx)
 		}
 		m.stopwatch.Update(ev, ctx)
+		m.tabs.Update(ev, ctx)
 		cmd := m.timer.Update(ev, ctx)
 		return m, cmd
+
+	case paletteTabMsg:
+		if ev.tab >= 0 && int(ev.tab) < len(m.tabs.Items) {
+			m.tabs.Select(int(ev.tab))
+			m.tab = ev.tab
+		}
+		return m, nil
+
+	case paletteActionMsg:
+		switch ev.action {
+		case "theme":
+			return m, m.cycleTheme(ctx)
+		case "help":
+			m.help.Toggle()
+		case "quit":
+			return m, pulse.Quit()
+		}
+		return m, nil
 
 	case timeoutMsg:
 		m.toast.Show(widget.ToastWarning, "Timer finished!", ctx.Now, 3*time.Second)
@@ -197,6 +261,13 @@ func (m *WidgetsModel) Update(msg pulse.Msg, ctx pulse.FrameContext) (pulse.Mode
 		m.toast.Tick(ctx.Now)
 		k := ev.String()
 
+		if m.paletteOpen {
+			if k == "ctrl+c" {
+				return m, pulse.Quit()
+			}
+			return m, m.palette.Update(ev, ctx)
+		}
+
 		// Let inline FilePicker search capture typed keys first.
 		if m.tab == tabFiles && m.picker.Filtering() && !m.help.Expanded {
 			return m, m.picker.Update(ev, ctx)
@@ -215,21 +286,11 @@ func (m *WidgetsModel) Update(msg pulse.Msg, ctx pulse.FrameContext) (pulse.Mode
 			return m, nil
 		case "t":
 			return m, m.cycleTheme(ctx)
-		case "1":
-			m.tab = tabProgress
+		case "ctrl+p":
+			m.openPalette()
 			return m, nil
-		case "2":
-			m.tab = tabFiles
-			return m, nil
-		case "3":
-			m.tab = tabClocks
-			return m, nil
-		case "4":
-			m.tab = tabPages
-			return m, nil
-		case "tab":
-			m.tab = (m.tab + 1) % 4
-			return m, nil
+		case "1", "2", "3", "4", "tab", "shift+tab":
+			return m, m.tabs.Update(ev, ctx)
 		}
 
 		switch m.tab {
@@ -303,7 +364,7 @@ func (m *WidgetsModel) Update(msg pulse.Msg, ctx pulse.FrameContext) (pulse.Mode
 }
 
 func (m *WidgetsModel) needsLiveClock() bool {
-	if m.stopwatch.NeedsTick() || m.timer.NeedsTick() {
+	if m.stopwatch.NeedsTick() || m.timer.NeedsTick() || m.tabs.NeedsTick() {
 		return true
 	}
 	if m.tab == tabProgress {
@@ -331,18 +392,9 @@ func (m *WidgetsModel) View(ctx pulse.FrameContext) pulse.View {
 	)
 	hdr, body, ftr := rows[0], rows[1], rows[2]
 
-	// Header with brand pill + interactive tab pills + clock badge.
+	// Header with brand pill + animated Tabs widget + clock badge.
 	root.FillRect(hdr.X, hdr.Y, hdr.W, hdr.H, ' ', ctx.Style(tok.FgBase, tok.BgSubtle))
-	cx := 1
-	cx += root.WriteString(cx, 0, " PULSE WIDGETS ", ctx.Style(tok.OnPrimary, tok.Primary).Bold())
-	cx += 2
-	for i, name := range tabNames {
-		st := ctx.Style(tok.FgSubtle, tok.BgSubtle)
-		if tabKind(i) == m.tab {
-			st = ctx.Style(tok.Accent, tok.BgElevated).Bold()
-		}
-		cx += root.WriteString(cx, 0, " "+name+" ", st) + 1
-	}
+	brandEnd := root.WriteString(1, 0, " PULSE WIDGETS ", ctx.Style(tok.OnPrimary, tok.Primary).Bold())
 	live := m.needsLiveClock()
 	badge := " 0 TICKS "
 	bFg, bBg := tok.FgMuted, tok.BgElevated
@@ -350,11 +402,19 @@ func (m *WidgetsModel) View(ctx pulse.FrameContext) pulse.View {
 		badge = " 20 FPS "
 		bFg = tok.Success
 	}
-	if w > gfx.StringWidth(badge)+cx+1 {
-		root.WriteString(w-gfx.StringWidth(badge)-1, 0, badge, ctx.Style(bFg, bBg).Bold())
-	}
 	for x := 0; x < w; x++ {
 		root.Set(x, 1, '─', ctx.Style(tok.Separator, tok.BgSubtle))
+	}
+	badgeW := gfx.StringWidth(badge)
+	tabX := brandEnd + 1
+	tabW := w - tabX - badgeW - 2
+	if tabW >= 12 {
+		tabBuf := gfx.NewBuffer(tabW, hdr.H)
+		m.tabs.Render(ctx, tabBuf)
+		blit(root, tabBuf, tabX, 0)
+	}
+	if badgeW+tabX+1 < w {
+		root.WriteString(w-badgeW-1, 0, badge, ctx.Style(bFg, bBg).Bold())
 	}
 
 	// Body view for active tab.
@@ -382,6 +442,9 @@ func (m *WidgetsModel) View(ctx pulse.FrameContext) pulse.View {
 	var layers []gfx.Layer
 	if m.help.Expanded {
 		layers = append(layers, m.help.Layer(ctx, w, h, 50))
+	}
+	if m.paletteOpen {
+		layers = append(layers, m.palette.Layer(ctx, w, h, 80))
 	}
 	if m.toast.Active() && w >= 20 {
 		tw := min(w-4, gfx.StringWidth(m.toast.Text())+10)

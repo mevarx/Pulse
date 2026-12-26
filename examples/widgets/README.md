@@ -47,3 +47,19 @@ Dots, arabic badge, and sub-cell progress rail modes with safe slice bounds help
 Compact themed keycap footer rendered directly from `*pulse.KeyMap`, graceful right truncation with `…`, and a floating Liquid Glass multi-column cheat-sheet modal (`Layer`).
 
 ![HelpBar widget demo](../../assets/widget-help.gif)
+
+---
+
+## `Tabs` (`widget/tabs.go`)
+
+Keyboard-navigable tab bar (`left/right/h/l`, `tab/shift+tab`, `home/end`, `1-9`) with badges, disabled tabs, horizontal overflow scrolling (`‹`/`›`), a Primary active pill, and a Fluent cubic-bezier underline that slides between tabs. Arms zero idle ticks once the indicator settles.
+
+![Tabs widget demo](../../assets/widget-tabs.gif)
+
+---
+
+## `CommandPalette` (`widget/palette.go`, `widget/fuzzy.go`)
+
+Fuzzy-searchable command launcher (`FuzzyMatch` ranks boundary, camelCase, and consecutive matches) with key-hint pills, matched-character highlighting, disabled-command skipping, `Run`/`OnRun`/`OnClose` callbacks, inline rendering, and a Liquid Glass modal `Layer`. Press `Ctrl+P` in the workbench to try it.
+
+![CommandPalette widget demo](../../assets/widget-palette.gif)
